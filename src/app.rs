@@ -1024,8 +1024,9 @@ pub struct App {
     /// The last cover's theme, held while the next one is read so the
     /// colours never fall back to plain grey between songs.
     last_art_theme: Option<crate::art_theme::ArtTheme>,
-    /// The album-art colours blending in: from, to, and when it began.
-    art_fade: Option<(Palette, Palette, f64)>,
+    /// The album-art colours blending in: from, to, when it began, and the
+    /// cover they are from.
+    art_fade: Option<(Palette, Palette, f64, Option<crate::art_theme::ArtTheme>)>,
     accent_pending: HashSet<String>,
     /// Covers that gave no colour, so nothing reads them again.
     accent_missing: HashSet<String>,
@@ -6797,10 +6798,16 @@ impl App {
             }
             if self.applied_dark == Some(dark) {
                 let now = ctx.input(|input| input.time);
-                if self.art_fade.is_none_or(|(_, to, _)| to != palette) {
-                    self.art_fade = Some((self.palette, palette, now));
-                }
-                let (from, to, start) = self.art_fade.expect("set above");
+                // Another cover starts a new blend. The same one in other
+                // colours is the vibrance slider moving: that joins the blend
+                // under way, or shows at once, since a new blend every frame
+                // would never get anywhere.
+                let art = self.last_art_theme;
+                self.art_fade = match self.art_fade {
+                    Some((from, _, start, of)) if of == art => Some((from, palette, start, art)),
+                    _ => Some((self.palette, palette, now, art)),
+                };
+                let (from, to, start, _) = self.art_fade.expect("set above");
                 let t = ((now - start) / ART_FADE_SECONDS) as f32;
                 let shown = if t >= 1.0 || self.motion.reduced() {
                     to
@@ -34676,6 +34683,46 @@ mod tests {
         assert_eq!(app.palette, Palette::light());
         app.apply(Action::SetDynamicTheme, &ctx);
         assert!(app.settings.art_theme);
+    }
+
+    /// Dragging the vibrance slider names new colours every frame, and the app
+    /// follows them during the drag, not once it rests.
+    #[test]
+    fn dynamic_follows_the_vibrance_slider_while_it_moves() {
+        let mut app = test_app("dynamic-vibrance");
+        app.backend.shutdown();
+        let ctx = egui::Context::default();
+        let red = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            32, 32, image::Rgb([235, 20, 15]),
+        ));
+        app.last_art_theme = Some(crate::art_theme::extract(&red));
+        app.settings.art_vibrance = 0.0;
+        app.apply(Action::SetDynamicTheme, &ctx);
+        let frame = |app: &mut App, time: f64| {
+            let input = egui::RawInput { time: Some(time), ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| app.apply_theme(ui.ctx()));
+            output.textures_delta.clear();
+        };
+        for n in 0..60 {
+            frame(&mut app, f64::from(n) / 60.0);
+        }
+        let still = app.palette;
+        for n in 1..=60 {
+            app.settings.art_vibrance = 2.0 * n as f32 / 60.0;
+            frame(&mut app, 1.0 + f64::from(n) / 60.0);
+        }
+        let far = |a: Palette, b: Palette| {
+            (0..3).map(|i| a.window[i].abs_diff(b.window[i]) as u32).sum::<u32>()
+                + (0..3).map(|i| a.accent[i].abs_diff(b.accent[i]) as u32).sum::<u32>()
+        };
+        let target = app.art_fade.unwrap().1;
+        assert!(far(still, target) > 30, "the slider changes the colours");
+        assert!(
+            far(app.palette, target) < far(still, target) / 2,
+            "still {:?} after a second of dragging to {:?}",
+            app.palette.accent,
+            target.accent
+        );
     }
 
     /// A theme and a background are one choice: whichever was picked last is
