@@ -929,7 +929,7 @@ fn gradient_picker(app: &mut App, ui: &mut egui::Ui) -> Option<GradientFrom> {
     let palette = app.palette;
     let colours = super::backdrop_colours(app, ui.ctx());
     // All six side by side where there is room.
-    let columns = if ui.available_width() >= 560.0 { 6 } else { 3 };
+    let columns = if ui.available_width() >= 500.0 { 6 } else { 3 };
     let gap = 10.0;
     let width = ((ui.available_width() - gap * (columns - 1) as f32) / columns as f32).floor();
     let picture = vec2(width.min(150.0), (width.min(150.0) * 0.58).round());
@@ -941,7 +941,7 @@ fn gradient_picker(app: &mut App, ui: &mut egui::Ui) -> Option<GradientFrom> {
                 let selected = app.settings.gradient_from == from;
                 if picture_card(ui, &palette, picture, from.name(), "", selected, |ui, card| {
                     crate::backdrop::preview(ui, card, Backdrop::Gradient, from, colours);
-                    point_out(ui, card, from);
+                    point_out(ui, card, from, colours.main);
                 }) {
                     picked = Some(from);
                 }
@@ -954,7 +954,7 @@ fn gradient_picker(app: &mut App, ui: &mut egui::Ui) -> Option<GradientFrom> {
 
 /// Lifts the side `from` names and shades the far one: a cover's gradient
 /// can be too even for a small picture to show which side is brightest.
-fn point_out(ui: &egui::Ui, card: Rect, from: GradientFrom) {
+fn point_out(ui: &egui::Ui, card: Rect, from: GradientFrom, main: Color32) {
     let towards = match from {
         GradientFrom::TopLeft => vec2(-1.0, -1.0),
         GradientFrom::Top => vec2(0.0, -1.0),
@@ -963,6 +963,7 @@ fn point_out(ui: &egui::Ui, card: Rect, from: GradientFrom) {
         GradientFrom::Bottom => vec2(0.0, 1.0),
         GradientFrom::BottomRight => vec2(1.0, 1.0),
     };
+    let light = main.lerp_to_gamma(Color32::WHITE, 0.25);
     const STEPS: u32 = 8;
     let mut mesh = egui::Mesh::default();
     for y in 0..=STEPS {
@@ -972,7 +973,7 @@ fn point_out(ui: &egui::Ui, card: Rect, from: GradientFrom) {
             let far = ((at - (towards + Vec2::splat(1.0)) / 2.0) * towards.abs()).length()
                 / towards.length();
             let colour = if far < 0.5 {
-                Color32::from_white_alpha(((0.5 - far) * 150.0) as u8)
+                light.gamma_multiply((0.5 - far) * 1.3)
             } else {
                 Color32::from_black_alpha(((far - 0.5) * 170.0) as u8)
             };

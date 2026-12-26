@@ -8355,6 +8355,16 @@ mod tests {
             (node.toggled() == Some(Toggled::True), !node.is_disabled())
         };
         let tree = frame(&mut app, vec![]);
+        // The cards stand in one even row, Follow system's two halves included.
+        let edges = ["Follow system", "Light", "Dark", "Dynamic"].map(|name| {
+            let id = accessible_node(&tree, name, Role::RadioButton);
+            let (_, node) = tree.nodes.iter().find(|(node, _)| *node == id).unwrap();
+            let bounds = node.bounds().unwrap();
+            (bounds.x0, bounds.x1)
+        });
+        for pair in edges.windows(2) {
+            assert!((pair[1].0 - pair[0].1 - 12.0).abs() < 1.0, "{edges:?}");
+        }
         assert_eq!(picked(&tree, "Accent from the theme"), (true, true));
         assert_eq!(picked(&tree, "Purple"), (false, true));
         frame(&mut app, press(&tree, "Purple"));
@@ -8421,7 +8431,7 @@ mod tests {
             app.settings.backdrop = Backdrop::Gradient;
         };
         let background: Setup = |app, _| app.settings.backdrop = Backdrop::StarryNight;
-        let cases: [(&str, Setup, [usize; 2], f32); 16] = [
+        let cases: [(&str, Setup, [usize; 2], f32); 18] = [
             ("dark-1200", dark, [1200, 2700], 1.0),
             ("light-1200", light, [1200, 2700], 1.0),
             ("gold-1200", gold, [1200, 2700], 1.0),
@@ -8434,6 +8444,8 @@ mod tests {
             ("dark-900", dark, [900, 2900], 1.0),
             ("light-900-zoom90", light, [900, 2700], 0.9),
             ("dynamic-gradient-900", dynamic_gradient, [900, 3200], 1.0),
+            ("gold-900-zoom90", gold, [900, 2700], 0.9),
+            ("background-900", background, [900, 2900], 1.0),
             ("gold-1936-zoom90", gold, [1936, 1048], 0.9),
             ("background-1936", background, [1936, 1048], 1.0),
             ("dynamic-gradient-1936-zoom90", dynamic_gradient, [1936, 1048], 0.9),

@@ -198,6 +198,9 @@ pub(super) fn filtered_row_sized(
 fn slider_rail_style(style: &mut egui::Style, palette: &Palette) {
     style.visuals.selection.bg_fill = palette.accent;
     style.visuals.slider_trailing_fill = true;
+    // The plain fill is the group's own colour in a light theme, which hid
+    // the empty part of the rail.
+    style.visuals.widgets.inactive.bg_fill = palette.surface_active;
 }
 
 /// Shapes a settings slider's value box like the pill-shaped buttons in the
