@@ -1367,7 +1367,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let player_bar_vis_click = gettext(locale, "Click player bar to change visualizer");
     // Follow system's own light and dark palettes. Omarchy's palette already
     // follows the desktop, so they are offered only without it.
-    let show_pair = app.settings.custom_theme.is_none()
+    let show_pair = !app.settings.art_theme && app.settings.custom_theme.is_none()
         && app.settings.theme == ThemeChoice::System
         && !app.custom_themes.follows_omarchy();
     let pair_row = |base: fastframe_theme::Base| {
@@ -1511,12 +1511,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 theme_buttons_width,
                 |ui| {
                     ui.with_layout(Layout::top_down(Align::Max), |ui| {
-                        let selected = app
-                            .settings
-                            .custom_theme
-                            .as_deref()
-                            .map(|filename| fastframe_theme::display_name(filename).into())
-                            .unwrap_or_else(|| app.settings.theme.label(locale));
+                        let dynamic = app.settings.art_theme;
+                        let selected = if dynamic {
+                            std::borrow::Cow::Borrowed("Dynamic")
+                        } else {
+                            app.settings
+                                .custom_theme
+                                .as_deref()
+                                .map(|filename| fastframe_theme::display_name(filename).into())
+                                .unwrap_or_else(|| app.settings.theme.label(locale))
+                        };
                         let response = egui::ComboBox::from_id_salt("appearance_theme")
                             .selected_text(selected.as_ref())
                             .width(200.0_f32.min(ui.available_width()))
@@ -1524,7 +1528,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                 for choice in ThemeChoice::ALL {
                                     if ui
                                         .selectable_label(
-                                            app.settings.custom_theme.is_none()
+                                            !dynamic
+                                                && app.settings.custom_theme.is_none()
                                                 && app.settings.theme == choice,
                                             choice.label(locale).as_ref(),
                                         )
@@ -1533,13 +1538,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                         app.actions.push(Action::SetTheme(choice));
                                     }
                                 }
-                                if app.custom_themes.picker_themes().next().is_some() {
+                                if ui.selectable_label(dynamic, "Dynamic").clicked() {
+                                    app.actions.push(Action::SetDynamicTheme);
+                                }
+                                let mut themes = app.custom_themes.picker_themes()
+                                    .filter(|theme| !theme.filename.eq_ignore_ascii_case("dynamic.json"))
+                                    .peekable();
+                                if themes.peek().is_some() {
                                     ui.separator();
                                 }
-                                for theme in app.custom_themes.picker_themes() {
+                                for theme in themes {
                                     if ui
                                         .selectable_label(
-                                            app.settings.custom_theme.as_deref()
+                                            !dynamic && app.settings.custom_theme.as_deref()
                                                 == Some(theme.filename.as_str()),
                                             fastframe_theme::display_name(&theme.filename),
                                         )
@@ -3096,7 +3107,9 @@ fn pair_picker(app: &mut App, ui: &mut egui::Ui, base: fastframe_theme::Base, na
             {
                 app.actions.push(Action::SetPairTheme(base, None));
             }
-            let mut themes = app.custom_themes.pair_themes(base).peekable();
+            let mut themes = app.custom_themes.pair_themes(base)
+                .filter(|theme| !theme.filename.eq_ignore_ascii_case("dynamic.json"))
+                .peekable();
             if themes.peek().is_some() {
                 ui.separator();
             }

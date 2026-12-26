@@ -7,7 +7,8 @@
 <p align="center"><strong>Spotify, native and fast.</strong><br>A lightweight music app for Linux, macOS, and Windows.</p>
 
 <p align="center">
-  <a href="https://spotifast.rocks/download/"><strong>Download</strong></a> ·
+  <a href="https://github.com/rokas-l/spotifast/releases/latest/download/Spotifast-Windows-x64.zip"><strong>Download custom build for Windows x64</strong></a> ·
+  <a href="https://github.com/rokas-l/spotifast/releases/latest">Release notes</a> ·
   <a href="https://spotifast.rocks/getting-started/">Getting started</a> ·
   <a href="https://spotifast.rocks/using-spotifast/">User guide</a> ·
   <a href="CONTRIBUTING.md">Contribute</a>
@@ -19,12 +20,12 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-1ed760" alt="MIT license"></a>
 </p>
 
-> **This is a custom build**, based on [crmne/spotifast](https://github.com/crmne/spotifast) 0.18.0
-> and not affiliated with it. It adds themes from album art, still and moving
-> backgrounds, an equalizer for Soloist on Windows, and settings split into
-> parts. See [CUSTOM_BUILD.md](CUSTOM_BUILD.md) for what differs and how to build
-> it. The downloads and website linked below are the official app, without these
-> additions.
+> **Unofficial Windows build** based on [Spotifast 0.18.0](https://github.com/crmne/spotifast).
+> Extract the entire ZIP to a writable folder, then run `spotifast.exe`.
+> Press **F8** for Music only. Under **Settings → Equalizer**, try the 22 Spotify-style
+> presets. Select **Dynamic** in Appearance for album colors. The build adds animated
+> backgrounds, Soloist EQ, optional Discord status and grouped settings.
+> See [setup and requirements](CUSTOM_BUILD.md). Links to spotifast.rocks refer to the upstream app.
 
 Spotifast is a Spotify client written in Rust with
 [egui](https://www.egui.rs) and [fastframe](https://fastframe.dev), the

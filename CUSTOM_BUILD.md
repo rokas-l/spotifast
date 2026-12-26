@@ -11,7 +11,7 @@ with this build here, not there.
 
 ## What it adds
 
-- **Theme from album art.** The whole app takes its colours from the playing
+- **Dynamic** in Settings → Appearance takes its colours from the playing
   cover, blending from one song to the next, with a vibrance slider.
 - **Backgrounds** behind the whole window:
   - Still: Plain, Cover gradient, Album cover.
@@ -26,8 +26,9 @@ with this build here, not there.
     drawn over them. `scenes.py` there made them in Blender, which the app does
     not use or need.
 - **Music only** (F8): a quiet view with just the playing song.
-- **Discord status** on Windows, off unless `discord-app-id.txt` in the config
-  folder holds a Discord application ID.
+- **22 Spotify-style EQ presets** in Settings → Equalizer.
+  The ten-band fits target the six Spotify reference frequencies. The response
+  between those frequencies may differ.
 - **An equalizer for Soloist on Windows.** Upstream offers none there. This
   build plays Soloist on a spare silent output, shapes that sound, and plays
   the result on the output you chose. It needs an output nobody hears, such as
@@ -57,8 +58,10 @@ cargo build --release --no-default-features --features soloist-native-audio
 The program is `target\release\spotifast.exe`. MilkDrop is left out of this
 set of features.
 
-Turn off **Settings → App → Update automatically**. Updates come from the
-upstream project and would replace this build with the official one.
+Fresh settings disable upstream update checks and automatic updates. If you
+import settings, check **Settings → App → Update automatically** is off.
+Upstream updates would replace this build. Get custom updates from
+[GitHub Releases](https://github.com/rokas-l/spotifast/releases).
 
 Close Spotifast before replacing its exe, and do not start an older or official
 build on this build's settings: a version that does not know one of the values

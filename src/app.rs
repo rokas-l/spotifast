@@ -1247,6 +1247,13 @@ fn link_recording(
 
 impl App {
     pub fn new(waker: &Waker, dirs: AppDirs, mut settings: Settings, options: AppOptions) -> Self {
+        // Older custom builds stored Dynamic as a static snapshot.
+        if settings.custom_theme.as_deref().is_some_and(|name| name.eq_ignore_ascii_case("dynamic.json")) {
+            settings.art_theme = true;
+            settings.theme = ThemeChoice::Dark;
+            settings.custom_theme = None;
+            settings.custom_theme_cache = None;
+        }
         let milkdrop_backdrop = settings.lyrics_milkdrop;
         // The legacy password file has no endpoint of its own. Keep the old
         // settings beside it until migration binds that password in the store.
@@ -14448,7 +14455,21 @@ impl App {
                 self.mark_settings_dirty();
                 ctx.request_repaint();
             }
+            Action::SetDynamicTheme => {
+                self.settings.art_theme = true;
+                self.settings.theme = ThemeChoice::Dark;
+                self.settings.custom_theme = None;
+                self.settings.custom_theme_cache = None;
+                self.mark_settings_dirty();
+                ctx.set_theme(self.theme_preference());
+                self.apply_theme(ctx);
+                ctx.request_repaint();
+            }
             Action::SetCustomTheme(filename) => {
+                if filename.eq_ignore_ascii_case("dynamic.json") {
+                    self.apply(Action::SetDynamicTheme, ctx);
+                    return;
+                }
                 if let Some(theme) = self.custom_themes.find(&filename) {
                     self.settings.art_theme = false;
                     self.settings.custom_theme_cache = Some(theme.clone());
@@ -27419,6 +27440,33 @@ mod tests {
         assert!(app.settings.custom_theme.is_none());
         assert!(app.settings.custom_theme_cache.is_none());
         std::fs::remove_dir_all(app.dirs.config.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn dynamic_tracks_cover_changes_and_fixed_themes_stop_following() {
+        let mut app = test_app("dynamic-cover");
+        let ctx = egui::Context::default();
+        app.apply(Action::SetCustomTheme("dynamic.json".into()), &ctx);
+        assert!(app.settings.art_theme);
+        assert!(app.settings.custom_theme.is_none());
+        let mut previous = None;
+        for rgb in [[235, 20, 15], [15, 30, 235]] {
+            let image = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+                32, 32, image::Rgb(rgb),
+            ));
+            let art = crate::art_theme::extract(&image);
+            app.last_art_theme = Some(art);
+            app.apply_theme(&ctx);
+            let target = crate::art_theme::palette(&Palette::dark(), &art, 1.0);
+            assert_eq!(app.art_fade.unwrap().1, target);
+            assert_ne!(previous, Some(target.window));
+            previous = Some(target.window);
+        }
+        app.apply(Action::SetTheme(ThemeChoice::Light), &ctx);
+        assert!(!app.settings.art_theme);
+        assert_eq!(app.palette, Palette::light());
+        app.apply(Action::SetDynamicTheme, &ctx);
+        assert!(app.settings.art_theme);
     }
 
     #[test]

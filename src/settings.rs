@@ -542,7 +542,7 @@ impl Default for Settings {
             theme_pair: crate::theme::ThemePair::default(),
             home: HomeSettings::default(),
             accent_from_art: true,
-            art_theme: true,
+            art_theme: false,
             art_vibrance: 1.0,
             backdrop: crate::backdrop::Backdrop::Plain,
             gradient_from: crate::backdrop::GradientFrom::TopRight,
@@ -574,8 +574,9 @@ impl Default for Settings {
             mac_notch_widget: false,
             mac_show_in_dock: true,
             discord_rpc: false,
-            check_for_updates: true,
-            update_automatically: true,
+            // The upstream updater would replace this custom build.
+            check_for_updates: false,
+            update_automatically: false,
             newest_run: None,
             pinned_contexts: Vec::new(),
             liked_songs_pinned: true,
@@ -1379,6 +1380,17 @@ mod tests {
             [super::LIKED_SONGS_KEY, "spotify:playlist:one"]
         );
         assert_eq!(settings.sidebar_order, ["spotify:playlist:two"]);
+    }
+
+    #[test]
+    fn custom_build_update_defaults_preserve_explicit_choices() {
+        let defaults: Settings = serde_json::from_str("{}").unwrap();
+        assert!(!defaults.check_for_updates && !defaults.update_automatically);
+        let opted_in: Settings = serde_json::from_str(
+            r#"{"check_for_updates":true,"update_automatically":true}"#,
+        )
+        .unwrap();
+        assert!(opted_in.check_for_updates && opted_in.update_automatically);
     }
 
     /// Saved equalizer presets read back as written; files from before them
