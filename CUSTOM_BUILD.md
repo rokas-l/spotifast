@@ -101,6 +101,11 @@ Each time the project changes:
 
    Do not push `v*` tags; they start upstream's release workflow.
 
+To publish a Windows download, write `packaging/custom-release-notes/VERSION.md`,
+commit it without `[skip ci]` in the message, put another commit with it on
+top, push, and then push a tag for the first: `custom-VERSION`, with the version
+in `Cargo.toml`. `custom-release.yml` builds and publishes the ZIP.
+
 To take in a newer upstream release, for example 0.20.0 on top of 0.19.0:
 
 ```sh
