@@ -131,6 +131,8 @@ mod adapter {
             process: extern "C" fn(*mut c_void, *mut f32, usize, u32),
             event: extern "C" fn(*mut c_void, u32),
         ) -> i32;
+        #[cfg(target_os = "windows")]
+        fn spotifast_soloist_release(pid: u32) -> bool;
     }
     #[cfg(all(test, target_os = "windows"))]
     mod windows_test {
@@ -206,7 +208,10 @@ mod adapter {
         let _ = output_volume;
         let state = Arc::new(state);
         let worker = state.clone();
+        let (ended, done) = tokio::sync::oneshot::channel::<()>();
         std::thread::Builder::new().name("soloist-native-audio".into()).spawn(move || {
+            // Dropped however this thread ends, which `Bridge::finish` awaits.
+            let _ended = ended;
             while worker.child.load(Ordering::Acquire) == 0 && !worker.stop.load(Ordering::Acquire) {
                 std::thread::sleep(Duration::from_millis(20));
             }
@@ -231,16 +236,45 @@ mod adapter {
             }
             // No visual samples from the old child survive a reconnect.
             unsafe { &*context.audio.get() }.tap.clear();
+            #[cfg(target_os = "windows")]
+            if status != 0 {
+                release(&worker);
+            }
         }).ok()?;
-        Some(Bridge { state })
+        Some(Bridge {
+            state,
+            done: Some(done),
+        })
+    }
+
+    /// Without the capture nothing plays Soloist's sound but Soloist, which
+    /// an earlier Spotifast that crashed may have left on a silent output.
+    /// Windows moves it back only once it has played.
+    #[cfg(target_os = "windows")]
+    fn release(worker: &State) {
+        let pid = worker.child.load(Ordering::Acquire);
+        let mut wait = Duration::ZERO;
+        while !worker.stop.load(Ordering::Acquire) {
+            if worker.playing.load(Ordering::Acquire) && wait.is_zero() {
+                // SAFETY: takes a process id and keeps nothing.
+                if unsafe { spotifast_soloist_release(pid) } {
+                    return;
+                }
+                wait = Duration::from_secs(2);
+            }
+            let nap = Duration::from_millis(50);
+            std::thread::sleep(nap);
+            wait = wait.saturating_sub(nap);
+        }
     }
 }
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(super) use adapter::open;
 
-/// Windows: the output Spotifast's equalized copy of Soloist plays on, by the
-/// endpoint id the devices menu saves; `None` or an older build's saved name
-/// plays on the system default.
+/// Windows: the output Soloist is heard on, through Spotifast's equalized copy
+/// or, without a spare output, by itself. It is the endpoint id the devices
+/// menu saves; `None` or an older build's saved name plays on the system
+/// default.
 #[cfg(target_os = "windows")]
 pub(super) fn set_output(device: Option<&str>) {
     unsafe extern "C" {
@@ -258,6 +292,96 @@ pub(super) fn set_output(device: Option<&str>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The checks in `native/windows_test.cpp`, which name the line that failed.
+    #[cfg(target_os = "windows")]
+    fn native_check(which: u32) {
+        unsafe extern "C" {
+            fn spotifast_soloist_selftest(which: u32) -> i32;
+        }
+        // SAFETY: takes a number, keeps nothing and lets no exception out.
+        let line = unsafe { spotifast_soloist_selftest(which) };
+        assert_eq!(line, 0, "windows_test.cpp, line {line}");
+    }
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn the_windows_route_scans_closely_at_first_and_then_only_when_something_happens() {
+        native_check(0);
+    }
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_windows_route_that_fails_is_given_up_before_it_stays_silent() {
+        native_check(1);
+    }
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn the_windows_route_plays_soloist_plainly_unless_everything_is_in_place() {
+        native_check(2);
+    }
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_reused_process_id_does_not_join_soloists_processes() {
+        native_check(3);
+    }
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn the_windows_audio_thread_leaves_efficiency_mode_and_returns() {
+        native_check(4);
+    }
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_session_notifications_are_unregistered_and_released() {
+        native_check(5);
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    fn bridge(
+        worker: impl FnOnce(Arc<State>, tokio::sync::oneshot::Sender<()>) + Send + 'static,
+    ) -> (Bridge, Arc<State>) {
+        let state = Arc::new(State::new());
+        let (ended, done) = tokio::sync::oneshot::channel();
+        let shared = state.clone();
+        std::thread::spawn(move || worker(shared, ended));
+        let done = Some(done);
+        (
+            Bridge {
+                state: state.clone(),
+                done,
+            },
+            state,
+        )
+    }
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[tokio::test]
+    async fn a_finished_bridge_has_let_the_worker_clean_up() {
+        use std::sync::atomic::Ordering;
+        let (bridge, state) = bridge(|state, ended| {
+            while !state.stop.load(Ordering::Acquire) {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            // Giving Soloist its output back takes a moment.
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            state.child.store(77, Ordering::Release);
+            drop(ended);
+        });
+        bridge.finish().await;
+        assert_eq!(state.child.load(Ordering::Acquire), 77);
+    }
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[tokio::test]
+    async fn a_stuck_worker_holds_up_the_stop_for_a_second_at_most() {
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let (bridge, _state) = bridge(move |_, ended| {
+            let _ = held.recv();
+            drop(ended);
+        });
+        let begun = std::time::Instant::now();
+        bridge.finish().await;
+        let took = begun.elapsed();
+        assert!(took >= std::time::Duration::from_millis(900), "{took:?}");
+        assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+        drop(release);
+    }
     #[test]
     fn mac_eq_shapes_the_tap_and_output_but_windows_only_observes() {
         for processing in [false, true] {

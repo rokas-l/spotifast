@@ -105,6 +105,14 @@ fn native_soloist_audio() {
     println!("cargo:rerun-if-changed=src/soloist/native/audio.h");
     let mut build = cc::Build::new();
     build.cpp(true).std("c++17").file(source);
+    if target == "windows" {
+        // An object of its own that only the tests refer to, so it is linked
+        // into no program.
+        let checks = "src/soloist/native/windows_test.cpp";
+        println!("cargo:rerun-if-changed={checks}");
+        println!("cargo:rerun-if-changed=src/soloist/native/route_plan.h");
+        build.file(checks);
+    }
     if target == "macos" {
         build.flag("-fobjc-arc");
         for framework in ["Foundation", "CoreAudio", "AudioToolbox"] {

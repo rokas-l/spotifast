@@ -224,14 +224,20 @@ pub struct Bridge {
     output: Option<String>,
     #[cfg(target_os = "linux")]
     worker: Mutex<Option<std::thread::JoinHandle<()>>>,
+    /// Resolves when the native worker's thread has ended.
+    #[cfg(all(
+        feature = "soloist-native-audio",
+        any(target_os = "macos", target_os = "windows")
+    ))]
+    done: Option<tokio::sync::oneshot::Receiver<()>>,
 }
 impl Drop for Bridge {
     fn drop(&mut self) {
         self.state.stop.store(true, Ordering::Release);
     }
 }
-/// Windows: where Spotifast plays Soloist's equalized sound, the output saved
-/// in `audio_device`. Elsewhere nothing to do.
+/// Windows: where Soloist is heard, equalized or not, the output saved in
+/// `audio_device`. Elsewhere nothing to do.
 pub fn set_windows_output(device: Option<&str>) {
     #[cfg(all(feature = "soloist-native-audio", target_os = "windows"))]
     native::set_output(device);
@@ -358,6 +364,27 @@ impl Bridge {
     #[cfg(not(target_os = "linux"))]
     pub async fn rebuild(&self) -> bool {
         false
+    }
+
+    /// Stops the route and gives its worker up to a second to end. On Windows
+    /// it hands Soloist its ordinary output back, which works only while
+    /// Soloist runs, so this comes before Soloist is stopped.
+    pub async fn finish(self) {
+        self.state.stop.store(true, Ordering::Release);
+        #[cfg(all(
+            feature = "soloist-native-audio",
+            any(target_os = "macos", target_os = "windows")
+        ))]
+        {
+            let mut bridge = self;
+            if let Some(done) = bridge.done.take()
+                && tokio::time::timeout(Duration::from_secs(1), done)
+                    .await
+                    .is_err()
+            {
+                log::warn!("Soloist's audio worker did not stop in time");
+            }
+        }
     }
 
     pub fn fault(&self) -> Option<String> {
@@ -659,6 +686,11 @@ mod tests {
             output: None,
             #[cfg(target_os = "linux")]
             worker: Mutex::new(None),
+            #[cfg(all(
+                feature = "soloist-native-audio",
+                any(target_os = "macos", target_os = "windows")
+            ))]
+            done: None,
         };
         assert!(!bridge.owns_output_volume());
         bridge.state.routed.store(true, Ordering::Release);

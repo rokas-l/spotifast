@@ -7,10 +7,13 @@
 // passed through Spotifast's equalizer, and the result plays on the default
 // output. Spotifast plays its copy only while Windows reports no active
 // Soloist session on that output, so the dry sound and the equalized one are
-// never heard together. Every exit gives Soloist its ordinary output back.
+// never heard together. Without a spare output, or when the copy cannot play,
+// Soloist itself plays on the chosen output. Every exit gives it its ordinary
+// output back. route_plan.h decides when to look and what to do.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "audio.h"
+#include "route_plan.h"
 #include <windows.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
@@ -22,8 +25,10 @@
 #include <wrl.h>
 #include <wrl/implements.h>
 #include <algorithm>
+#include <atomic>
 #include <cwchar>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -194,44 +199,145 @@ ComPtr<IMMDevice> chosen_device(IMMDeviceEnumerator *devices) {
         || FAILED(device->GetState(&state)) || state != DEVICE_STATE_ACTIVE) return nullptr;
     return device;
 }
-std::set<DWORD> process_tree(DWORD root) {
-    std::set<DWORD> tree{root};
-    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snapshot == INVALID_HANDLE_VALUE) return tree;
-    std::vector<std::pair<DWORD, DWORD>> links;
-    PROCESSENTRY32W entry{sizeof entry};
-    for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry))
-        links.emplace_back(entry.th32ProcessID, entry.th32ParentProcessID);
-    CloseHandle(snapshot);
-    for (bool grew = true; grew;) {
-        grew = false;
-        for (auto [pid, parent] : links)
-            if (tree.count(parent) && tree.insert(pid).second) grew = true;
-    }
-    return tree;
+// When a process started, or zero if Windows does not say.
+uint64_t process_born(DWORD pid) {
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process) return 0;
+    FILETIME created{}, exited{}, kernel{}, user{};
+    BOOL known = GetProcessTimes(process, &created, &exited, &kernel, &user);
+    CloseHandle(process);
+    return known ? (static_cast<uint64_t>(created.dwHighDateTime) << 32) | created.dwLowDateTime : 0;
 }
-// Whether any process in the tree is playing on this output right now.
-bool plays_on(IMMDevice *device, const std::set<DWORD> &tree) {
-    ComPtr<IAudioSessionManager2> manager;
-    ComPtr<IAudioSessionEnumerator> sessions;
-    if (FAILED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, &manager))) return true;
-    if (FAILED(manager->GetSessionEnumerator(&sessions))) return true;
-    int count = 0;
-    sessions->GetCount(&count);
-    for (int i = 0; i < count; i++) {
-        ComPtr<IAudioSessionControl> session;
-        ComPtr<IAudioSessionControl2> owner;
-        if (FAILED(sessions->GetSession(i, &session)) || FAILED(session.As(&owner))) continue;
-        DWORD pid = 0;
-        AudioSessionState state = AudioSessionStateInactive;
-        owner->GetProcessId(&pid);
-        session->GetState(&state);
-        if (state == AudioSessionStateActive && tree.count(pid)) return true;
+plan::Tree process_tree(DWORD root) {
+    std::vector<std::pair<uint32_t, uint32_t>> links;
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot != INVALID_HANDLE_VALUE) {
+        links.reserve(512);
+        PROCESSENTRY32W entry{sizeof entry};
+        for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry))
+            links.emplace_back(entry.th32ProcessID, entry.th32ParentProcessID);
+        CloseHandle(snapshot);
     }
-    return false;
+    return plan::grow(root, links, process_born);
 }
 
-// The equalized copy on the default output, behind a small jitter margin.
+// Told by Windows, on a thread of its own, that a program started an audio
+// session on an output. It only raises a flag, which it shares, so a call
+// that arrives while the route ends touches nothing that is gone.
+struct SessionWatch : RuntimeClass<RuntimeClassFlags<ClassicCom>, IAudioSessionNotification, FtmBase> {
+    std::shared_ptr<std::atomic<bool>> created;
+    explicit SessionWatch(std::shared_ptr<std::atomic<bool>> flag) : created(std::move(flag)) {}
+    STDMETHODIMP OnSessionCreated(IAudioSessionControl *session) override {
+        ComPtr<IAudioSessionControl2> owner;
+        DWORD pid = 0;
+        // Spotifast's own copy starts sessions too.
+        if (session && SUCCEEDED(session->QueryInterface(IID_PPV_ARGS(&owner)))
+            && SUCCEEDED(owner->GetProcessId(&pid)) && pid == GetCurrentProcessId()) return S_OK;
+        created->store(true, std::memory_order_release);
+        return S_OK;
+    }
+};
+// A session of Soloist's on an output that is heard, as the last scan saw it.
+struct Session {
+    ComPtr<IAudioSessionControl> control;
+    bool active;
+    bool changed() const {
+        AudioSessionState state = AudioSessionStateExpired;
+        return FAILED(control->GetState(&state)) ? active : (state == AudioSessionStateActive) != active;
+    }
+};
+// An output's sessions, and word of new ones while it is held.
+struct Outlet {
+    std::wstring id;
+    ComPtr<IAudioSessionManager2> manager;
+    ComPtr<SessionWatch> watch;
+    Outlet() = default;
+    Outlet(const Outlet &) = delete;
+    ~Outlet() { close(); }
+    void close() {
+        if (manager && watch) manager->UnregisterSessionNotification(watch.Get());
+        watch.Reset(); manager.Reset(); id.clear();
+    }
+    bool open(IMMDevice *device, const std::wstring &name, const std::shared_ptr<std::atomic<bool>> &created) {
+        if (manager && id == name) return true;
+        close();
+        if (FAILED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, &manager))) { manager.Reset(); return false; }
+        id = name;
+        // Without notifications the scan every two seconds still sees it.
+        // Windows sends them only once the sessions have been listed, which
+        // `presence` does next.
+        if (created) {
+            watch = Make<SessionWatch>(created);
+            if (watch && FAILED(manager->RegisterSessionNotification(watch.Get()))) watch.Reset();
+        }
+        return true;
+    }
+    // Whether any process in the tree is playing here right now.
+    plan::Presence presence(const plan::Tree &tree, std::vector<Session> *sessions) {
+        using plan::Presence;
+        ComPtr<IAudioSessionEnumerator> list;
+        int count = 0;
+        if (!manager) return Presence::Unknown;
+        if (FAILED(manager->GetSessionEnumerator(&list)) || FAILED(list->GetCount(&count))) {
+            close(); // Opened afresh by the next scan.
+            return Presence::Unknown;
+        }
+        Presence found = Presence::Absent;
+        for (int i = 0; i < count; i++) {
+            ComPtr<IAudioSessionControl> session;
+            ComPtr<IAudioSessionControl2> owner;
+            if (FAILED(list->GetSession(i, &session)) || FAILED(session.As(&owner))) continue;
+            DWORD pid = 0;
+            owner->GetProcessId(&pid);
+            if (!tree.count(pid)) continue;
+            AudioSessionState state = AudioSessionStateInactive;
+            session->GetState(&state);
+            bool active = state == AudioSessionStateActive;
+            if (active) found = Presence::Playing;
+            if (sessions && state != AudioSessionStateExpired) sessions->push_back({session, active});
+        }
+        return found;
+    }
+};
+
+// The window being covered puts all of Spotifast in Windows' efficiency mode,
+// which would slow the copy that is heard. This thread alone is kept out of
+// it and registered as audio, until it ends. It only waits less for the CPU:
+// it does no more work.
+class AudioThread {
+    using Join = HANDLE(WINAPI *)(LPCWSTR, LPDWORD);
+    using Leave = BOOL(WINAPI *)(HANDLE);
+    HMODULE avrt = LoadLibraryExW(L"avrt.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    HANDLE task = nullptr;
+    bool unthrottled = false;
+    static bool throttling(ULONG control) {
+        THREAD_POWER_THROTTLING_STATE state{};
+        state.Version = THREAD_POWER_THROTTLING_CURRENT_VERSION;
+        state.ControlMask = control; // Zero leaves the choice to Windows again.
+        return SetThreadInformation(GetCurrentThread(), ThreadPowerThrottling, &state, sizeof state) != 0;
+    }
+public:
+    AudioThread() {
+        unthrottled = throttling(THREAD_POWER_THROTTLING_EXECUTION_SPEED);
+        if (!avrt) return;
+        DWORD index = 0;
+        auto join = reinterpret_cast<Join>(GetProcAddress(avrt, "AvSetMmThreadCharacteristicsW"));
+        if (join) task = join(L"Audio", &index);
+    }
+    ~AudioThread() {
+        if (task) {
+            auto leave = reinterpret_cast<Leave>(GetProcAddress(avrt, "AvRevertMmThreadCharacteristics"));
+            if (leave) leave(task);
+        }
+        if (unthrottled) throttling(0);
+        if (avrt) FreeLibrary(avrt);
+    }
+    AudioThread(const AudioThread &) = delete;
+    bool registered() const { return task != nullptr; }
+    bool exempt() const { return unthrottled; }
+};
+
+// The equalized copy on the chosen output, behind a small jitter margin.
 struct Render {
     ComPtr<IMMDevice> device;
     std::wstring id;
@@ -318,11 +424,15 @@ struct Route {
     AppOutput policy;
     ComPtr<IMMDeviceEnumerator> devices;
     std::wstring sink;
-    std::set<DWORD> moved;
+    plan::Placements placements;
+    plan::Clock clock;
+    plan::Guard guard;
     Render render;
     bool on = false;
-    ULONGLONG next_check = 0, next_sink = 0, next_scan = 0;
-    std::wstring settled_system, settled_target;
+    // Raised by Windows when a session starts on one of the outlets.
+    std::shared_ptr<std::atomic<bool>> created = std::make_shared<std::atomic<bool>>(false);
+    Outlet system_outlet, target_outlet;
+    std::vector<Session> sessions;
     Route(DWORD pid, void *context, Event event, const WAVEFORMATEX &format)
         : root(pid), context(context), event(event), format(format) {
         CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&devices));
@@ -334,64 +444,157 @@ struct Route {
     }
     void give_back() {
         off();
-        for (DWORD pid : moved) policy.set(pid, L"");
-        moved.clear();
+        for (auto &[pid, placed] : placements)
+            if (!placed.output.empty() && process_born(pid) == placed.born && SUCCEEDED(policy.set(pid, {})))
+                placed.output.clear();
     }
-    // Called often from the capture loop; looks at the outputs four times a
-    // second. Listing every process and audio session costs far more, so once
-    // the copy is playing that waits for an output to change, or two seconds.
+    // Gives every process of Soloist's this output, once each. Windows keeps
+    // the choice for the program, so the first time also undoes one left by
+    // a Spotifast that could not. True if any was moved.
+    bool place(const plan::Tree &tree, const std::wstring &output) {
+        bool moved = false;
+        for (auto [pid, time] : tree) {
+            if (plan::placed(placements, pid, time, output) || FAILED(policy.set(pid, output))) continue;
+            placements[pid] = {time, output};
+            moved = true;
+        }
+        return moved;
+    }
+    bool sink_works() {
+        ComPtr<IMMDevice> device;
+        DWORD state = 0;
+        return SUCCEEDED(devices->GetDevice(sink.c_str(), &device)) && SUCCEEDED(device->GetState(&state))
+            && state == DEVICE_STATE_ACTIVE;
+    }
+    bool plays_on_sink(const plan::Tree &tree) {
+        ComPtr<IMMDevice> device;
+        Outlet outlet;
+        return SUCCEEDED(devices->GetDevice(sink.c_str(), &device)) && outlet.open(device.Get(), sink, nullptr)
+            && outlet.presence(tree, nullptr) == plan::Presence::Playing;
+    }
+    // Called often from the capture loop; plan::Clock says when to look.
     void tend(bool playing, bool heard) {
         if (!devices || !policy.available()) return;
-        ULONGLONG now = GetTickCount64();
-        if (now < next_check) return;
-        next_check = now + 250;
-        if (!playing) { off(); return; }
+        uint64_t now = GetTickCount64();
+        if (clock.peek_due(now)
+            && std::any_of(sessions.begin(), sessions.end(), [](const Session &s) { return s.changed(); })) clock.force();
+        if (!clock.check_due(now, playing, heard, created->load(std::memory_order_acquire))) return;
+        if (!playing) {
+            off();
+            guard.sounding();
+            // Nothing to watch for, and an output may go and come back
+            // before the next song: everything is opened afresh then.
+            forget_outputs();
+            return;
+        }
         // The system default, and the output chosen in Spotifast if it is
         // plugged in; Spotifast's copy plays on the chosen one.
         ComPtr<IMMDevice> system, target;
-        if (FAILED(devices->GetDefaultAudioEndpoint(eRender, eMultimedia, &system))) { give_back(); return; }
+        if (FAILED(devices->GetDefaultAudioEndpoint(eRender, eMultimedia, &system))) {
+            give_back();
+            forget_outputs();
+            clock.system.clear(); // The next one is looked at at once.
+            return;
+        }
         target = chosen_device(devices.Get());
         if (!target) target = system;
         std::wstring system_id = device_id(system.Get()), target_id = device_id(target.Get());
-        if (on && now < next_scan && system_id == settled_system && target_id == settled_target) return;
-        next_scan = now + 2000;
-        settled_system = system_id;
-        settled_target = target_id;
-        if (sink.empty() || now >= next_sink || sink == system_id || sink == target_id) {
-            sink = find_sink(devices.Get(), {system_id, target_id});
-            next_sink = now + 5000;
+        if (!clock.scan_due(now, system_id, target_id)) return;
+        scan(now, system.Get(), system_id, target.Get(), target_id, heard);
+    }
+    void scan(uint64_t now, IMMDevice *system, const std::wstring &system_id,
+              IMMDevice *target, const std::wstring &target_id, bool heard) {
+        // Lowered before looking: a session started meanwhile is seen now or
+        // raises it again.
+        created->store(false, std::memory_order_release);
+        bool lost = !sink.empty() && (sink == system_id || sink == target_id || !sink_works());
+        if (clock.sink_due(now, lost)) sink = find_sink(devices.Get(), {system_id, target_id});
+        plan::Tree tree = process_tree(root);
+        sessions.clear();
+        auto audible = plan::Presence::Unknown;
+        if (system_outlet.open(system, system_id, created)) audible = system_outlet.presence(tree, &sessions);
+        if (target_id == system_id) target_outlet.close();
+        else audible = plan::either(audible, target_outlet.open(target, target_id, created)
+            ? target_outlet.presence(tree, &sessions) : plan::Presence::Unknown);
+        // The copy's output is opened before Soloist leaves its own, so a
+        // failure there never leaves nothing to hear.
+        bool possible = plan::step(heard, !sink.empty(), guard.blocked(now), audible, true) >= plan::Step::Move;
+        bool ready = possible && (render.id == target_id || render.open(target, format));
+        auto step = plan::step(heard, !sink.empty(), guard.blocked(now), audible, ready);
+        bool pinned = false, silent = false;
+        if (step >= plan::Step::Move) {
+            if (place(tree, sink)) clock.hurry(now);
+            for (auto [pid, time] : tree) pinned |= plan::placed(placements, pid, time, sink);
         }
-        if (sink.empty()) { give_back(); return; }
-        std::set<DWORD> tree = process_tree(root);
-        if (heard) {
-            for (DWORD pid : tree)
-                if (!moved.count(pid) && SUCCEEDED(policy.set(pid, sink))) moved.insert(pid);
+        // Windows may have put it there by itself, remembering an earlier run.
+        if (step == plan::Step::Route && !pinned) pinned = plays_on_sink(tree);
+        if (step == plan::Step::Route && pinned) {
+            guard.routed();
+            if (!on) {
+                on = true;
+                render.stop();
+                event(context, ROUTE_ON);
+            }
+        } else {
+            off();
+            // Still heard on its old output, or partly on the silent one?
+            silent = pinned && plays_on_sink(tree);
+            if (!silent) guard.sounding();
+            else if (guard.stalled(now)) { step = plan::Step::Plain; pinned = silent = false; }
+            if (step == plan::Step::Plain) {
+                render.close();
+                // Soloist itself plays on the output chosen in Spotifast.
+                if (place(tree, target_id == system_id ? std::wstring() : target_id)) clock.hurry(now);
+            }
         }
-        if (moved.empty()) { off(); return; }
-        if (plays_on(system.Get(), tree) || plays_on(target.Get(), tree)) { off(); return; }
-        if (render.id != target_id && !render.open(target.Get(), format)) { off(); return; }
-        if (!on) {
-            on = true;
-            render.stop();
-            event(context, ROUTE_ON);
-        }
+        clock.scanned(now, on, silent);
+    }
+    void forget_outputs() {
+        sessions.clear();
+        system_outlet.close();
+        target_outlet.close();
+        created->store(false, std::memory_order_release);
     }
     void play(const float *samples, size_t count) {
         if (!on) return;
         render.queue.insert(render.queue.end(), samples, samples + count);
-        if (FAILED(render.pump())) { render.close(); off(); next_check = 0; next_scan = 0; }
+        if (SUCCEEDED(render.pump())) return;
+        // Looks again at once, with nothing kept from a device that may have
+        // gone and come back.
+        render.close();
+        off();
+        forget_outputs();
+        guard.fault(GetTickCount64());
+        clock.force();
     }
 };
 }
+#ifndef SPOTIFAST_SOLOIST_SELFTEST
 extern "C" void spotifast_soloist_output(const uint16_t *id, size_t length) {
-    std::lock_guard<std::mutex> hold(chosen_lock);
-    chosen_id.assign(reinterpret_cast<const wchar_t *>(id), length);
+    // Nothing may be thrown into Rust; the previous choice then stays.
+    try {
+        std::wstring chosen(reinterpret_cast<const wchar_t *>(id), length);
+        std::lock_guard<std::mutex> hold(chosen_lock);
+        chosen_id.swap(chosen);
+    } catch (...) {}
+}
+extern "C" bool spotifast_soloist_release(uint32_t pid) {
+    if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return true;
+    bool done = false;
+    try {
+        AppOutput policy;
+        done = !policy.available();
+        if (!done) for (auto [process, time] : process_tree(pid)) done |= SUCCEEDED(policy.set(process, {}));
+    } catch (...) {}
+    CoUninitialize();
+    return done;
 }
 extern "C" int spotifast_soloist_audio(uint32_t pid, void *context, Control control, Process process, Event event) {
     HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (FAILED(com)) return static_cast<int>(com);
     int result = 0;
     try {
+        AudioThread realtime;
         Capture capture;
         auto activation = Make<Activation>();
         if (!activation || !activation->done.value || !capture.ready.value) throw E_OUTOFMEMORY;
@@ -484,3 +687,4 @@ extern "C" int spotifast_soloist_audio(uint32_t pid, void *context, Control cont
     CoUninitialize();
     return result;
 }
+#endif

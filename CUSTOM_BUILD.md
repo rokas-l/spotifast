@@ -34,7 +34,10 @@ with this build here, not there.
   build plays Soloist on a spare silent output, shapes that sound, and plays
   the result on the output you chose. It needs an output nobody hears, such as
   [VB-Audio Cable](https://vb-audio.com/Cable/) or an unused Voicemeeter
-  input. `SPOTIFAST_SOLOIST_SINK` names a different one.
+  input. `SPOTIFAST_SOLOIST_SINK` names a different one, and `off` uses none.
+  Without one, Soloist itself plays on the output you chose, unequalized.
+  Either way Spotifast sets Soloist's output in the Windows volume mixer, and
+  gives it back the default one when Soloist stops.
 - **Discord Rich Presence** on Windows is off by default. In Settings → App →
   Discord, enable it to show the playing Spotify track and artist. Pause or
   disable it to clear the activity. Local files are excluded. The Discord

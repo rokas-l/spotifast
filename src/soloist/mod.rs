@@ -925,6 +925,16 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
         result => result,
     };
     client.listening(None);
+    // Windows gives a process its ordinary output back only while it runs, and
+    // remembers the silent one for the next Soloist otherwise. A Mac must not
+    // be unmuted before its player has gone.
+    let bridge = match bridge {
+        Some(bridge) if cfg!(target_os = "windows") => {
+            bridge.finish().await;
+            None
+        }
+        bridge => bridge,
+    };
     // Always reap our own child before another launch or sign-out cleanup.
     let _ = child.kill().await;
     let _ = child.wait().await;
