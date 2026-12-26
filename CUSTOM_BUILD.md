@@ -1,7 +1,7 @@
 # This custom build
 
 A personal build of [Spotifast](https://github.com/crmne/spotifast) by
-[Carmine Paolino](https://github.com/crmne), based on 0.18.0, made for
+[Carmine Paolino](https://github.com/crmne), based on 0.19.0, made for
 Windows 11. Everything not listed here is upstream's work. It is not an
 official release and is not supported by the upstream project: report problems
 with this build here, not there.
@@ -100,5 +100,12 @@ Each time the project changes:
 
    Do not push `v*` tags; they start upstream's release workflow.
 
-To take in upstream's changes, run `git fetch origin main` and rebase or merge
-before step 1.
+To take in a newer upstream release, for example 0.20.0 on top of 0.19.0:
+
+```sh
+git fetch origin --tags
+git diff --binary v0.19.0 v0.20.0 | git apply -3
+```
+
+Fix what clashes, run all the tests, and commit it as one change. The version
+this build was last based on is in `Cargo.toml`.
