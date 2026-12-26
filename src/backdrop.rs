@@ -33,10 +33,12 @@ pub enum Backdrop {
     SnowyMountains,
     RainyCity,
     Fireflies,
+    MistyPines,
+    AboveClouds,
 }
 
 impl Backdrop {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 17] = [
         Self::Plain,
         Self::Gradient,
         Self::AlbumCover,
@@ -50,6 +52,8 @@ impl Backdrop {
         Self::PalmBeach,
         Self::OceanSunset,
         Self::SnowyMountains,
+        Self::MistyPines,
+        Self::AboveClouds,
         Self::RainyCity,
         Self::Fireflies,
     ];
@@ -70,6 +74,8 @@ impl Backdrop {
             Self::SnowyMountains => "Snowy mountains",
             Self::RainyCity => "Rainy city",
             Self::Fireflies => "Fireflies",
+            Self::MistyPines => "Misty pines",
+            Self::AboveClouds => "Above the clouds",
         }
     }
     /// Whether its colours come from the playing cover.
@@ -195,7 +201,9 @@ pub fn header_tint(backdrop: Backdrop, colours: Colours) -> Option<Color32> {
         Backdrop::OceanSunset => Some(rgba(0xff, 0x8a, 0x4a, 0x44)),
         Backdrop::SnowyMountains => Some(rgba(0x8f, 0xb4, 0xf0, 0x3c)),
         Backdrop::RainyCity => Some(rgba(0x5c, 0x7c, 0xc8, 0x40)),
-        Backdrop::Fireflies => Some(rgba(0x6f, 0xd8, 0xa0, 0x30)),
+        Backdrop::Fireflies => Some(rgba(0xe0, 0xa8, 0x6c, 0x34)),
+        Backdrop::MistyPines => Some(rgba(0xe8, 0xc4, 0xa0, 0x38)),
+        Backdrop::AboveClouds => Some(rgba(0x7c, 0x9c, 0xe0, 0x3c)),
         Backdrop::CursorLight | Backdrop::Constellation => {
             let [r, g, b, _] = colours.main.to_srgba_unmultiplied();
             Some(rgba(r, g, b, 0x60))
@@ -998,6 +1006,8 @@ mod tests {
     #[test]
     fn saved_names_are_stable() {
         assert_eq!(serde_json::to_string(&Backdrop::StarryNight).unwrap(), "\"starry_night\"");
+        assert_eq!(serde_json::to_string(&Backdrop::MistyPines).unwrap(), "\"misty_pines\"");
+        assert_eq!(serde_json::to_string(&Backdrop::AboveClouds).unwrap(), "\"above_clouds\"");
         assert_eq!(serde_json::to_string(&GradientFrom::TopRight).unwrap(), "\"top_right\"");
         assert_eq!(Backdrop::default(), Backdrop::Plain);
     }

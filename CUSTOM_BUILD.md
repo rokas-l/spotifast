@@ -16,15 +16,16 @@ with this build here, not there.
 - **Backgrounds** behind the whole window:
   - Still: Plain, Cover gradient, Album cover.
   - Moving: Starry night, Sunset sky, Aurora, Sakura, Sakura dusk, Palm beach,
-    Ocean sunset, Rainy city.
+    Ocean sunset, Misty pines, Above the clouds, Rainy city.
   - Following the mouse: Cursor light, Constellation, Snowy mountains,
     Fireflies.
   - Dimming, frame rate and quality are adjustable. Moving backgrounds run at
     half the rate behind other windows, and stop while Spotifast is minimized
     or covered.
   - The painted scenes are pictures in `assets/backdrops/`, with light movement
-    drawn over them. `scenes.py` there made them in Blender, which the app does
-    not use or need.
+    drawn over them. `rainy_city.ps1` and
+    `drawn_scenes.ps1` there draw four of them; `scenes.py` made the others in
+    Blender. The app uses and needs neither.
 - **Music only** (F8): a quiet view with just the playing song.
 - **22 Spotify-style EQ presets** in Settings → Equalizer.
   The ten-band fits target the six Spotify reference frequencies. The response

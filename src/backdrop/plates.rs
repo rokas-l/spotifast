@@ -1,5 +1,5 @@
 //! Custom build: the painted scenes. Each is one picture made ahead of time
-//! (`scenes.py` and `rainy_city.ps1` in `assets/backdrops/`), shown on a coarse grid whose corners move
+//! (the scripts in `assets/backdrops/`), shown on a coarse grid whose corners move
 //! a little, so water ripples, branches sway and the aurora shimmers, with a
 //! few soft particles over it. The graphics card does the work: a frame is a
 //! few hundred vertices, however detailed the picture is.
@@ -48,7 +48,9 @@ pub(super) fn plate(backdrop: Backdrop) -> Option<&'static Plate> {
         Backdrop::OceanSunset => plate!("ocean_sunset", 0x4a3638, 0.74),
         Backdrop::SnowyMountains => plate!("snowy_mountains", 0x43506a, 0.64),
         Backdrop::RainyCity => plate!("rainy_city", 0x2a3040, 0.88),
-        Backdrop::Fireflies => plate!("fireflies", 0x16302d, 0.85),
+        Backdrop::Fireflies => plate!("fireflies", 0x36453f, 0.74),
+        Backdrop::MistyPines => plate!("misty_pines", 0x6f7988, 0.66),
+        Backdrop::AboveClouds => plate!("above_clouds", 0x2c3a5a, 0.86),
     }
 }
 
@@ -57,6 +59,7 @@ pub(super) fn slow(backdrop: Backdrop) -> bool {
     matches!(
         backdrop,
         Backdrop::StarryNight | Backdrop::Sky | Backdrop::Aurora | Backdrop::OceanSunset | Backdrop::PalmBeach
+            | Backdrop::MistyPines | Backdrop::AboveClouds
     )
 }
 
@@ -212,6 +215,14 @@ fn motion(backdrop: Backdrop, uv: Pos2, t: f32) -> (Vec2, f32) {
             (vec2((t * 0.021).sin() * 0.016 * far, (t * 0.05 + u * 4.0).sin() * 0.0016), 1.0)
         }
         Backdrop::RainyCity => (water(0.665, 0.0042), 1.0),
+        // Wind over the grass, and through the nearest trees.
+        Backdrop::Fireflies => (sway(0.0034) * smooth((v - 0.58) / 0.34), 1.0),
+        Backdrop::MistyPines => (sway(0.0016) * smooth((v - 0.74) / 0.2), 1.0),
+        Backdrop::AboveClouds => {
+            let near = smooth((v - 0.46) / 0.4);
+            let roll = vec2((t * 0.11 + v * 8.0 + u * 3.0).sin() * 0.0075, (t * 0.09 + u * 6.0 + v * 11.0).sin() * 0.0045);
+            (roll * near, 1.0)
+        }
         _ => (Vec2::ZERO, 1.0),
     }
 }
@@ -223,7 +234,7 @@ fn lit(light: f32) -> Color32 {
 /// The picture itself. `dim` is how much of its light is left, 0..1: dimming
 /// here costs nothing, where another layer over the window would be drawn.
 fn grid(backdrop: Backdrop, texture: TextureId, view: View, time: f32, light: f32) -> Mesh {
-    let still = matches!(backdrop, Backdrop::SnowyMountains | Backdrop::Fireflies);
+    let still = backdrop == Backdrop::SnowyMountains;
     let (columns, rows) = if still { (1, 1) } else { (scaled(30).max(14), scaled(34).max(18)) };
     let mut mesh = Mesh::with_texture(texture);
     mesh.reserve_vertices(((columns + 1) * (rows + 1)) as usize);
@@ -332,6 +343,20 @@ fn fireflies(mesh: &mut Mesh, rect: Rect, t: f32, pointer: Option<Pos2>, light: 
         let size = 0.9 + near * 1.8;
         soft(mesh, at, Vec2::splat(size * 11.0), 0.0, 0.0, additive(colour, 0.20 * shine));
         soft(mesh, at, Vec2::splat(size * 1.8), 0.0, 0.35, additive(rgb(0xfffbe0), shine));
+    }
+}
+
+/// Thin banks of mist, drifting across at their own heights.
+fn mist(mesh: &mut Mesh, view: View, t: f32, light: f32) {
+    let rect = view.rect;
+    for i in 0..scaled(9) {
+        let deep = rand(i, 71);
+        let reach = rect.width() * (0.20 + rand(i, 72) * 0.16);
+        let across = rect.width() + 2.0 * reach;
+        let x = (rand(i, 73) * across + t * (5.0 + deep * 9.0)).rem_euclid(across) - reach;
+        let y = view.place(pos2(0.5, 0.58 + deep * 0.30)).y + (t * 0.07 + rand(i, 74) * TAU).sin() * 6.0;
+        let ink = rgb(0xdcd3d2).gamma_multiply((0.13 + rand(i, 75) * 0.08) * light);
+        soft(mesh, pos2(rect.left() + x, y), vec2(reach, rect.height() * (0.022 + deep * 0.028)), 0.0, 0.0, ink);
     }
 }
 
@@ -488,6 +513,8 @@ pub(super) fn scene(
         Backdrop::OceanSunset => glitter(&mut over, view, t, 0.575, 0.605, 0.93, left),
         Backdrop::PalmBeach => glitter(&mut over, view, t, 0.425, 0.66, 0.77, 0.8 * left),
         Backdrop::RainyCity => rain(&mut over, view, t, 0.665, left),
+        Backdrop::MistyPines => mist(&mut over, view, t, 0.8 * left),
+        Backdrop::AboveClouds => twinkles(&mut over, view, t, 30, 0.40, 0.9 * left),
         Backdrop::Constellation => constellation(&mut over, view, t, pointer, colours, left),
         _ => {}
     }
