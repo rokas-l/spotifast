@@ -1,20 +1,49 @@
 //! Custom build: what is drawn behind the whole window. A gradient from the
 //! cover's colours, fanned out from a corner or an edge, or a live
-//! background that moves; two of them follow the cursor. While one is on,
+//! background that moves; some of them follow the cursor. While one is on,
 //! the panels above it are drawn see-through.
 //!
 //! Everything here is a handful of meshes per frame. The live backgrounds
 //! ask for 30 frames a second while the window is focused, 15 when it is
-//! not, and none while it is minimized or covered. Each step is one mesh,
-//! kept and shown again while the rest of the window redraws.
+//! not, and none while it is minimized or covered. Each step is kept and
+//! shown again while the rest of the window redraws. Where things are is
+//! worked out from the time alone, so the frame rate never changes how they
+//! move.
 
+mod drift;
+mod motion;
 mod plates;
+#[cfg(test)]
+mod sheets;
 
 use egui::{Color32, Mesh, Pos2, Rect, Shape, Vec2, pos2, vec2};
-use serde::{Deserialize, Serialize};
-use std::f32::consts::TAU;
+use serde::{Deserialize, Deserializer, Serialize};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The choice among `all` a settings file names. One it does not know, from
+/// a newer version or a slip of the hand, is the default: a value that fails
+/// to read would take every other setting with it.
+fn known<'de, D, T>(deserializer: D, all: &[T]) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Copy + Default + Serialize,
+{
+    let saved = serde_json::Value::deserialize(deserializer)?;
+    let known = all.iter().find(|choice| serde_json::to_value(choice).is_ok_and(|name| name == saved));
+    Ok(known.copied().unwrap_or_default())
+}
+
+macro_rules! reads_leniently {
+    ($($choice:ty),*) => {$(
+        impl<'de> Deserialize<'de> for $choice {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                known(deserializer, &Self::ALL)
+            }
+        }
+    )*};
+}
+reads_leniently!(Backdrop, Quality, GradientFrom, TopColour);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Backdrop {
     #[default]
@@ -92,11 +121,30 @@ impl Backdrop {
     pub fn animated(self) -> bool {
         !matches!(self, Self::Plain | Self::Gradient | Self::AlbumCover)
     }
+    /// Whether it is a painted scene.
+    pub fn is_picture(self) -> bool {
+        plates::plate(self).is_some()
+    }
+    /// What the Amount setting changes in it, if anything.
+    pub fn amount_of(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Sakura | Self::SakuraDusk => "How many petals fall.",
+            Self::SnowyMountains => "How much it snows, and how thick the cloud is.",
+            Self::RainyCity => "How hard it rains, and how thick the fog is.",
+            Self::Fireflies => "How many fireflies there are, and how thick the mist is.",
+            Self::MistyPines => "How thick the mist is.",
+            Self::StarryNight | Self::Aurora => "How many stars twinkle.",
+            Self::AboveClouds => "How many stars twinkle, and how thick the haze is.",
+            Self::Constellation => "How many stars the lines join.",
+            Self::PalmBeach | Self::OceanSunset => "How much the water sparkles.",
+            _ => return None,
+        })
+    }
 }
 
 /// How much detail the live backgrounds draw: fewer stars, petals, fronds
 /// and smoother glows cost less CPU and GPU.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Quality {
     Low,
@@ -139,7 +187,7 @@ fn scaled(n: u32) -> u32 {
 }
 
 /// Where the cover gradient comes from.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GradientFrom {
     TopLeft,
@@ -172,6 +220,57 @@ impl GradientFrom {
     }
 }
 
+/// What the colour at the top of every page comes from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TopColour {
+    #[default]
+    Song,
+    Picture,
+    None,
+}
+
+impl TopColour {
+    pub const ALL: [Self; 3] = [Self::Song, Self::Picture, Self::None];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Song => "From the song",
+            Self::Picture => "From the picture",
+            Self::None => "None",
+        }
+    }
+}
+
+/// How the listener wants the backgrounds, as the settings have it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Look {
+    /// Where the cover gradient spreads from.
+    pub from: GradientFrom,
+    pub fps: u32,
+    pub quality: Quality,
+    /// All in percent. Movement at 0 stands still.
+    pub dim: u32,
+    pub speed: u32,
+    pub amount: u32,
+    pub mouse: u32,
+    pub tint: u32,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            from: GradientFrom::TopRight,
+            fps: 30,
+            quality: Quality::Medium,
+            dim: 0,
+            speed: 100,
+            amount: 100,
+            mouse: 100,
+            tint: 0,
+        }
+    }
+}
+
 /// The colours a backdrop is drawn in: the theme's, and the cover's.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Colours {
@@ -188,30 +287,37 @@ pub struct Colours {
     pub whole: bool,
 }
 
-/// The colour the top of each page fades from over a live backdrop, taken
-/// from the scene rather than the song: violet starlight, twilight blue,
-/// aurora green. The two that follow the cursor are lit by the cover, so
-/// their tint is the same glow they draw.
-pub fn header_tint(backdrop: Backdrop, colours: Colours) -> Option<Color32> {
-    let rgba = Color32::from_rgba_unmultiplied;
-    match backdrop {
-        Backdrop::Plain | Backdrop::Gradient | Backdrop::AlbumCover => None,
-        Backdrop::StarryNight => Some(rgba(0x6a, 0x5c, 0xc8, 0x50)),
-        Backdrop::Sky => Some(rgba(0x5a, 0x6f, 0xd8, 0x48)),
-        Backdrop::Aurora => Some(rgba(0x3c, 0xff, 0xa6, 0x30)),
-        Backdrop::Sakura | Backdrop::SakuraDusk => Some(rgba(0xff, 0x8f, 0xc1, 0x44)),
-        Backdrop::PalmBeach => Some(rgba(0x3a, 0xd0, 0xd8, 0x40)),
-        Backdrop::OceanSunset => Some(rgba(0xff, 0x8a, 0x4a, 0x44)),
-        Backdrop::SnowyMountains => Some(rgba(0x8f, 0xb4, 0xf0, 0x3c)),
-        Backdrop::RainyCity => Some(rgba(0x5c, 0x7c, 0xc8, 0x40)),
-        Backdrop::Fireflies => Some(rgba(0xe0, 0xa8, 0x6c, 0x34)),
-        Backdrop::MistyPines => Some(rgba(0xe8, 0xc4, 0xa0, 0x38)),
-        Backdrop::AboveClouds => Some(rgba(0x7c, 0x9c, 0xe0, 0x3c)),
-        Backdrop::CursorLight | Backdrop::Constellation => {
-            let [r, g, b, _] = colours.main.to_srgba_unmultiplied();
-            Some(rgba(r, g, b, 0x60))
-        }
+/// The colour at the top of each page over a live backdrop. One rule for all
+/// of them: the song's colour, so that a song looks the same over every
+/// scene; or the sky of the picture, the same for scenes that share one; or
+/// none. The cursor's light has no picture and keeps the song's.
+pub fn header_tint(ctx: &egui::Context, backdrop: Backdrop, choice: TopColour, colours: Colours) -> Option<Color32> {
+    if !backdrop.animated() {
+        return None;
     }
+    let colour = match (choice, plates::plate(backdrop)) {
+        (TopColour::None, _) => return None,
+        (TopColour::Picture, Some(plate)) => plates::top_colour(ctx, plate),
+        _ => colours.main,
+    };
+    let [r, g, b, _] = colour.to_srgba_unmultiplied();
+    Some(Color32::from_rgba_unmultiplied(r, g, b, HEADER))
+}
+
+/// How strong the colour at the top of a page is, of 255.
+const HEADER: u8 = 0x60;
+
+/// That colour, fading out down `rect`: slowly at first and at the end, so
+/// that no line shows where it stops.
+pub fn header_wash(ui: &egui::Ui, rect: Rect, top: Color32) {
+    const ROWS: usize = 10;
+    let stops: [(f32, Color32); ROWS + 1] = std::array::from_fn(|row| {
+        let down = row as f32 / ROWS as f32;
+        (down, top.gamma_multiply((1.0 - smooth(down)) * (1.0 - 0.35 * down)))
+    });
+    let mut mesh = Mesh::default();
+    vertical(&mut mesh, rect, &stops);
+    ui.painter().add(Shape::mesh(mesh));
 }
 
 /// How see-through a panel is over a backdrop.
@@ -225,17 +331,7 @@ pub fn release(ctx: &egui::Context) {
 }
 
 /// Paints the backdrop over `rect`, under everything drawn after it.
-#[allow(clippy::too_many_arguments)]
-pub fn paint(
-    ui: &egui::Ui,
-    rect: Rect,
-    backdrop: Backdrop,
-    from: GradientFrom,
-    colours: Colours,
-    fps: u32,
-    quality: Quality,
-    dim: u32,
-) {
+pub fn paint(ui: &egui::Ui, rect: Rect, backdrop: Backdrop, colours: Colours, look: Look) {
     if backdrop == Backdrop::Plain {
         return;
     }
@@ -256,38 +352,47 @@ pub fn paint(
         ctx.request_repaint_after(std::time::Duration::from_secs(1));
         return;
     }
-    let every = frame_interval(backdrop, fps, focused, minimized);
-    let (tick, at) = every.map_or((0, 0.0), |every| step(time, every));
-    let texture = match plates::plate(backdrop) {
-        Some(plate) => plates::texture(ctx, plate, quality),
+    let ready = match plates::plate(backdrop) {
+        Some(plate) => plates::ready(ctx, plate, look.quality),
         None => {
             plates::release(ctx);
             None
         }
     };
+    let mouse = look.mouse.min(200) as f32 / 100.0;
+    // Standing still costs nothing, but for the mouse while it is followed.
+    let still = look.speed == 0 && plates::settled(ctx, rect, pointer, mouse);
+    let slow = plates::slow(backdrop, clock(ctx, None));
+    let every = frame_interval(backdrop, look.fps, focused, minimized, slow).filter(|_| !still);
+    let (tick, at) = every.map_or((0, time), |every| step(time, every));
     let picture = Picture {
         backdrop,
-        from,
         colours,
-        quality,
-        dim,
+        look,
         rect,
-        texture,
+        texture: ready.as_ref().map(|ready| ready.picture.id()),
         tick,
     };
     let id = egui::Id::unique("backdrop-picture");
-    let held = ctx.data(|data| data.get_temp::<(Picture, [std::sync::Arc<Mesh>; 2])>(id));
-    let meshes = match held {
-        Some((of, meshes)) if of == picture => meshes,
+    let held = ctx.data(|data| data.get_temp::<Kept>(id));
+    let kept = match held {
+        Some(kept) if kept.of == picture => kept,
         _ => {
-            let lean = if texture.is_some() { plates::lean(ctx, rect, pointer, time) } else { Vec2::ZERO };
-            let (under, over) = draw(ctx, picture, at as f32, pointer, lean, false);
-            let meshes = [std::sync::Arc::new(under), std::sync::Arc::new(over)];
-            ctx.data_mut(|data| data.insert_temp(id, (picture, meshes.clone())));
-            meshes
+            let (lean, cursor) = if backdrop.animated() {
+                plates::follow(ctx, rect, pointer, mouse, at)
+            } else {
+                Default::default()
+            };
+            let t = clock(ctx, Some((at, look.speed)));
+            let extra = ready.as_ref().and_then(|ready| ready.extra.as_ref()).map(|extra| extra.id());
+            let stars = ready.as_ref().map_or(&[][..], |ready| &ready.stars);
+            let meshes = draw(ctx, picture, extra, stars, t, lean, cursor);
+            let kept = Kept { of: picture, meshes: meshes.map(std::sync::Arc::new) };
+            ctx.data_mut(|data| data.insert_temp(id, kept.clone()));
+            kept
         }
     };
-    for mesh in meshes {
+    for mesh in kept.meshes {
         if !mesh.is_empty() {
             painter.add(Shape::Mesh(mesh));
         }
@@ -306,6 +411,20 @@ pub fn paint(
     }
 }
 
+/// The scenes' own time, which runs as fast as the movement setting says.
+/// It only ever runs on: changing the speed, or coming back to a window that
+/// was covered, moves nothing to another place. `to` is the time now and the
+/// speed in percent; none only reads the clock.
+fn clock(ctx: &egui::Context, to: Option<(f64, u32)>) -> f32 {
+    let id = egui::Id::unique("backdrop-clock");
+    // It starts well in, so that no scene opens on its first moment.
+    let (last, own) = ctx.data(|data| data.get_temp::<(f64, f64)>(id)).unwrap_or((f64::MAX, 100.0));
+    let Some((now, speed)) = to else { return own as f32 };
+    let own = own + (now - last).clamp(0.0, 1.0) * f64::from(speed.min(200)) / 100.0;
+    ctx.data_mut(|data| data.insert_temp(id, (now, own)));
+    own as f32
+}
+
 /// Which step of an animation `time` falls in, and when that step began.
 fn step(time: f64, every: std::time::Duration) -> (i64, f64) {
     let every = every.as_secs_f64();
@@ -316,12 +435,18 @@ fn step(time: f64, every: std::time::Duration) -> (i64, f64) {
 /// How often a backdrop asks to be drawn again: `fps` frames a second in
 /// front, half that behind other windows, never while minimized or
 /// standing still.
-fn frame_interval(backdrop: Backdrop, fps: u32, focused: bool, minimized: bool) -> Option<std::time::Duration> {
+fn frame_interval(
+    backdrop: Backdrop,
+    fps: u32,
+    focused: bool,
+    minimized: bool,
+    slow: bool,
+) -> Option<std::time::Duration> {
     if !backdrop.animated() || minimized {
         return None;
     }
     let fps = fps.clamp(5, 60) as f32;
-    let fps = if plates::slow(backdrop) { (fps / 2.0).max(5.0) } else { fps };
+    let fps = if slow { (fps / 2.0).max(5.0) } else { fps };
     let fps = if focused { fps } else { (fps / 2.0).max(5.0) };
     Some(std::time::Duration::from_secs_f32(1.0 / fps))
 }
@@ -519,61 +644,14 @@ mod covered_tests {
     }
 }
 
-// --- the canvas ------------------------------------------------------------
-
-/// What a scene is drawn on: one mesh, in order. Holding the whole picture
-/// as a single mesh lets it be kept and shown again, so the scene is worked
-/// out only as often as the Background FPS setting says, however often the
-/// rest of the window redraws (the player bar's visualizer asks for 60).
-struct Canvas {
-    mesh: std::cell::RefCell<Mesh>,
-    /// A small still for the picker, which must not disturb what the window's
-    /// own backdrop keeps between frames.
-    preview: bool,
-}
-
-impl Canvas {
-    fn new(preview: bool) -> Self {
-        Self {
-            mesh: std::cell::RefCell::new(Mesh::default()),
-            preview,
-        }
-    }
-
-    fn append(&self, mesh: Mesh) {
-        self.mesh.borrow_mut().append(mesh);
-    }
-
-    /// A disc with a soft rim a pixel wide.
-    fn circle_filled(&self, centre: Pos2, radius: f32, colour: Color32) {
-        let mut mesh = self.mesh.borrow_mut();
-        let sides = (radius * 1.6 + 6.0).clamp(8.0, 40.0) as u32;
-        let base = mesh.vertices.len() as u32;
-        let (inner, outer) = ((radius - 0.5).max(0.0), radius + 0.5);
-        mesh.colored_vertex(centre, colour);
-        for side in 0..sides {
-            let (sin, cos) = (side as f32 / sides as f32 * TAU).sin_cos();
-            mesh.colored_vertex(centre + vec2(cos, sin) * inner, colour);
-            mesh.colored_vertex(centre + vec2(cos, sin) * outer, Color32::TRANSPARENT);
-        }
-        for side in 0..sides {
-            let a = base + 1 + side * 2;
-            let b = base + 1 + (side + 1) % sides * 2;
-            mesh.add_triangle(base, a, b);
-            mesh.add_triangle(a, a + 1, b);
-            mesh.add_triangle(b, a + 1, b + 1);
-        }
-    }
-}
+// --- the picture --------------------------------------------------------------
 
 /// Everything a finished picture depends on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Picture {
     backdrop: Backdrop,
-    from: GradientFrom,
     colours: Colours,
-    quality: Quality,
-    dim: u32,
+    look: Look,
     rect: Rect,
     /// The scene's picture, once it has been read.
     texture: Option<egui::TextureId>,
@@ -581,37 +659,50 @@ struct Picture {
     tick: i64,
 }
 
-/// Works a picture out.
+/// A finished picture, shown again until what it depends on changes. Holding
+/// it lets the scene be worked out only as often as the Background FPS
+/// setting says, however often the rest of the window redraws (the player
+/// bar's visualizer asks for 60).
+#[derive(Clone)]
+struct Kept {
+    of: Picture,
+    meshes: [std::sync::Arc<Mesh>; 3],
+}
+
+/// Works a picture out, bottom layer first.
 fn draw(
     ctx: &egui::Context,
     picture: Picture,
-    time: f32,
-    pointer: Option<Pos2>,
+    extra: Option<egui::TextureId>,
+    stars: &[plates::Star],
+    t: f32,
     lean: Vec2,
-    preview: bool,
-) -> (Mesh, Mesh) {
-    let Picture { backdrop, from, colours, rect, .. } = picture;
-    DETAIL.with(|detail| detail.set(picture.quality.factor()));
-    let left = 1.0 - picture.dim.min(80) as f32 / 100.0;
-    if let (Some(plate), Some(texture)) = (plates::plate(backdrop), picture.texture) {
-        return plates::scene(backdrop, plate, texture, rect, time, pointer, lean, colours, left);
+    cursor: drift::Cursor,
+) -> [Mesh; 3] {
+    let Picture { backdrop, colours, look, rect, .. } = picture;
+    DETAIL.with(|detail| detail.set(look.quality.factor()));
+    if let Some(texture) = picture.texture {
+        let view = motion::View::new(rect, lean);
+        return plates::scene(
+            backdrop,
+            &plates::Set { view, t, cursor, colours, look, picture: texture, extra, stars },
+        );
     }
-    let canvas = &Canvas::new(preview);
     let mut mesh = Mesh::default();
     match backdrop {
         Backdrop::Plain => fill(&mut mesh, rect, colours.window),
-        Backdrop::Gradient => gradient(&mut mesh, rect, from, colours),
+        Backdrop::Gradient => mesh = gradient(ctx, rect, look.from, colours),
         Backdrop::AlbumCover => album_cover(&mut mesh, rect, colours),
-        Backdrop::CursorLight => cursor_light(ctx, &mut mesh, canvas, rect, time, pointer, colours),
+        Backdrop::CursorLight => mesh = cursor_light(ctx, rect, t, cursor, colours),
         // A picture still being read.
         _ => fill(&mut mesh, rect, rgb(plates::plate(backdrop).map_or(0, |plate| plate.tone))),
     }
-    if picture.dim > 0 {
-        let alpha = picture.dim.min(80) as f32 / 100.0 * 255.0;
-        fill(&mut mesh, rect, Color32::from_black_alpha(alpha as u8));
+    let mut over = Mesh::default();
+    if look.dim > 0 {
+        let alpha = look.dim.min(80) as f32 / 100.0 * 255.0;
+        fill(&mut over, rect, Color32::from_black_alpha(alpha as u8));
     }
-    flush(canvas, &mut mesh);
-    (canvas.mesh.take(), Mesh::default())
+    [mesh, over, Mesh::default()]
 }
 
 /// A still of a backdrop for the picker in Settings, drawn as the whole
@@ -638,29 +729,28 @@ pub fn preview(ui: &egui::Ui, rect: Rect, backdrop: Backdrop, from: GradientFrom
     let full = Rect::from_min_size(Pos2::ZERO, vec2(1120.0, 1120.0 * rect.height() / rect.width()));
     let picture = Picture {
         backdrop,
-        from,
         colours,
-        quality: Quality::Low,
-        dim: 0,
+        look: Look { from, quality: Quality::Low, ..Look::default() },
         rect: full,
         texture: plates::plate(backdrop).and_then(|plate| plates::thumb(ui.ctx(), plate)),
         tick: 0,
     };
     let id = egui::Id::unique(("backdrop-preview", backdrop.name()));
-    let held = ui.data(|data| data.get_temp::<(Picture, [std::sync::Arc<Mesh>; 2])>(id));
+    let held = ui.data(|data| data.get_temp::<Kept>(id));
     let still = match held {
-        Some((of, meshes)) if of == picture => meshes,
+        Some(kept) if kept.of == picture => kept,
         _ => {
-            let pointer = (backdrop == Backdrop::Constellation).then(|| full.center());
-            let (under, over) = draw(ui.ctx(), picture, 4.6, pointer, Vec2::ZERO, true);
-            let meshes = [std::sync::Arc::new(under), std::sync::Arc::new(over)];
-            ui.data_mut(|data| data.insert_temp(id, (picture, meshes.clone())));
-            meshes
+            let near = if backdrop == Backdrop::Constellation { 1.0 } else { 0.0 };
+            let cursor = drift::Cursor { at: full.center(), near };
+            let meshes = draw(ui.ctx(), picture, None, &[], 4.6, Vec2::ZERO, cursor);
+            let kept = Kept { of: picture, meshes: meshes.map(std::sync::Arc::new) };
+            ui.data_mut(|data| data.insert_temp(id, kept.clone()));
+            kept
         }
     };
     let scale = rect.width() / full.width();
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    for mesh in still.iter().filter(|mesh| !mesh.is_empty()) {
+    for mesh in still.meshes.iter().filter(|mesh| !mesh.is_empty()) {
         let mut mesh = (**mesh).clone();
         for vertex in &mut mesh.vertices {
             vertex.pos = rect.min + vertex.pos.to_vec2() * scale;
@@ -703,40 +793,75 @@ fn additive(colour: Color32, strength: f32) -> Color32 {
     )
 }
 
-/// A soft elliptical glow: `colour` at the centre fading to nothing at the
-/// rim.
-fn glow(mesh: &mut Mesh, centre: Pos2, radius: Vec2, colour: Color32) {
-    // Fewer rings and sides at lower quality: a glow covers a lot of screen,
-    // so its triangles are where the GPU's time goes.
-    let rings = (4.0 + 6.0 * detail()).round() as u32;
-    let segments = (20.0 + 36.0 * detail()).round() as u32;
-    let base = mesh.vertices.len() as u32;
-    mesh.colored_vertex(centre, colour);
-    for ring in 1..=rings {
-        let t = ring as f32 / rings as f32;
-        let fade = 1.0 - smooth(t);
-        let ring_colour = colour.gamma_multiply(fade * fade);
-        for segment in 0..segments {
-            let angle = segment as f32 / segments as f32 * TAU;
-            mesh.colored_vertex(
-                centre + vec2(angle.cos() * radius.x * t, angle.sin() * radius.y * t),
-                ring_colour,
-            );
+/// A tile of near-white specks, one to a point. Multiplied into a wide
+/// gradient it breaks up the steps between one shade and the next, which
+/// would otherwise show as rings. Made once and kept.
+fn grain(ctx: &egui::Context) -> egui::TextureId {
+    let id = egui::Id::unique("backdrop-grain");
+    if let Some(handle) = ctx.data(|data| data.get_temp::<egui::TextureHandle>(id)) {
+        return handle.id();
+    }
+    let handle = ctx.load_texture("backdrop-grain", grain_tile(), egui::TextureOptions::NEAREST_REPEAT);
+    let texture = handle.id();
+    ctx.data_mut(|data| data.insert_temp(id, handle));
+    texture
+}
+
+const GRAIN: u32 = 128;
+
+fn grain_tile() -> egui::ColorImage {
+    let specks = (0..GRAIN * GRAIN).map(|i| Color32::from_gray(255 - (rand(i, 90) * 7.0) as u8)).collect();
+    egui::ColorImage::new([GRAIN as usize; 2], specks)
+}
+
+/// `rect` coloured by `at`, which is asked at the corners of a grid; the
+/// graphics card blends between them. One opaque layer, however many lights
+/// shine on it.
+fn shaded(ctx: &egui::Context, rect: Rect, at: impl Fn(Pos2) -> [f32; 3]) -> Mesh {
+    let (columns, rows) = (scaled(40).max(24), scaled(26).max(16));
+    let mut mesh = Mesh::with_texture(grain(ctx));
+    for row in 0..=rows {
+        for column in 0..=columns {
+            let pos = rect.min + vec2(column as f32 / columns as f32, row as f32 / rows as f32) * rect.size();
+            let [r, g, b] = at(pos).map(|channel| channel.round().clamp(0.0, 255.0) as u8);
+            mesh.vertices.push(egui::epaint::Vertex {
+                pos,
+                uv: ((pos - rect.min) / GRAIN as f32).to_pos2(),
+                color: Color32::from_rgb(r, g, b),
+            });
         }
     }
-    for segment in 0..segments {
-        let next = (segment + 1) % segments;
-        mesh.add_triangle(base, base + 1 + segment, base + 1 + next);
-    }
-    for ring in 1..rings {
-        let inner = base + 1 + (ring - 1) * segments;
-        let outer = inner + segments;
-        for segment in 0..segments {
-            let next = (segment + 1) % segments;
-            mesh.add_triangle(inner + segment, outer + segment, outer + next);
-            mesh.add_triangle(inner + segment, outer + next, inner + next);
+    for row in 0..rows {
+        for column in 0..columns {
+            let a = row * (columns + 1) + column;
+            mesh.add_triangle(a, a + 1, a + columns + 1);
+            mesh.add_triangle(a + 1, a + columns + 2, a + columns + 1);
         }
     }
+    mesh
+}
+
+fn channels(colour: Color32) -> [f32; 3] {
+    let [r, g, b, _] = colour.to_array();
+    [r, g, b].map(f32::from)
+}
+
+fn mix(a: [f32; 3], b: [f32; 3], much: f32) -> [f32; 3] {
+    std::array::from_fn(|k| a[k] + (b[k] - a[k]) * much)
+}
+
+/// How bright `colour` is to the eye, as contrast is reckoned from.
+fn luminance(colour: [f32; 3]) -> f32 {
+    let [r, g, b] = colour.map(|channel| {
+        let c = channel / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    });
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+fn contrast(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let (a, b) = (luminance(a) + 0.05, luminance(b) + 0.05);
+    a.max(b) / a.min(b)
 }
 
 /// A top-to-bottom gradient through `stops` (position 0..1, colour).
@@ -759,128 +884,115 @@ fn fill(mesh: &mut Mesh, rect: Rect, colour: Color32) {
     vertical(mesh, rect, &[(0.0, colour), (1.0, colour)]);
 }
 
-fn flush(painter: &Canvas, mesh: &mut Mesh) {
-    if !mesh.is_empty() {
-        painter.append(std::mem::take(mesh));
-    }
-}
-
 // --- the backdrops ---------------------------------------------------------
+
+/// The least contrast text has with the brightest place of a gradient.
+const READABLE: f32 = 4.7;
+
+/// `colour` moved away from the text's shade until that can be read on it.
+fn readable(colour: [f32; 3], text: [f32; 3]) -> [f32; 3] {
+    let away = if luminance(text) > 0.3 { [0.0; 3] } else { [255.0; 3] };
+    let mut out = colour;
+    for step in 1..=40 {
+        if contrast(out, text) >= READABLE {
+            break;
+        }
+        out = mix(colour, away, step as f32 / 40.0);
+    }
+    out
+}
 
 /// The cover gradient under the Dynamic theme: the cover's colour over the
 /// whole window, every corner brighter than the middle, and the side chosen
 /// the brightest.
-fn whole_gradient(mesh: &mut Mesh, rect: Rect, from: GradientFrom, colours: Colours) {
-    fill(mesh, rect, colours.window.lerp_to_gamma(colours.main, 0.42));
-    let reach = rect.size().length();
+fn whole_gradient(ctx: &egui::Context, rect: Rect, from: GradientFrom, colours: Colours) -> Mesh {
     use GradientFrom::{Bottom, BottomLeft, BottomRight, Top, TopLeft, TopRight};
-    // The brightest last, over the others.
-    let mut corners = [
+    let text = channels(colours.text);
+    let dark = luminance(text) > 0.3;
+    let lift = |colour: Color32, chosen: bool| {
+        // Brighter, but for a light theme paler, and never past reading.
+        let white = if chosen { 0.16 } else { 0.03 };
+        readable(mix(channels(colour), [255.0; 3], if dark { white } else { white * 2.0 }), text)
+    };
+    let corners = [
         (rect.left_top(), colours.main, matches!(from, TopLeft | Top)),
         (rect.right_top(), colours.second, matches!(from, TopRight | Top)),
         (rect.right_bottom(), colours.main, matches!(from, BottomRight | Bottom)),
         (rect.left_bottom(), colours.second, matches!(from, BottomLeft | Bottom)),
-    ];
-    corners.sort_by_key(|(_, _, chosen)| *chosen);
-    for (at, colour, chosen) in corners {
-        let (size, strength) = if chosen { (0.62, 1.0) } else { (0.46, 0.85) };
-        let bright = colour.lerp_to_gamma(Color32::WHITE, if chosen { 0.08 } else { 0.0 });
-        glow(mesh, at, Vec2::splat(reach * size), bright.gamma_multiply(strength));
-    }
+    ]
+    .map(|(at, colour, chosen)| (at, lift(colour, chosen), if chosen { 0.60 } else { 0.42 }));
+    let middle = mix(channels(colours.window), readable(channels(colours.main), text), 0.46);
+    shaded(ctx, rect, |at| {
+        // Every corner's light where it falls, none of it ending anywhere.
+        let lights = corners.map(|(corner, colour, reach)| {
+            let far = ((at - corner) / rect.size()).length() / reach;
+            (colour, (-far * far * 1.5).exp())
+        });
+        let all: f32 = lights.iter().map(|(_, light)| light).sum();
+        let mut lit = [0.0; 3];
+        for (colour, light) in lights {
+            for k in 0..3 {
+                lit[k] += colour[k] * light / all.max(1e-6);
+            }
+        }
+        mix(middle, lit, all.min(1.0))
+    })
 }
 
-fn gradient(mesh: &mut Mesh, rect: Rect, from: GradientFrom, colours: Colours) {
+fn gradient(ctx: &egui::Context, rect: Rect, from: GradientFrom, colours: Colours) -> Mesh {
     if colours.whole {
-        whole_gradient(mesh, rect, from, colours);
-        return;
+        return whole_gradient(ctx, rect, from, colours);
     }
-    fill(mesh, rect, colours.window);
     let (w, h) = (rect.width(), rect.height());
     let reach = rect.size().length();
-    let (main_at, second_at, main_r, second_r) = match from {
-        GradientFrom::TopLeft => (
-            rect.left_top(),
-            pos2(rect.left() + w * 0.62, rect.top()),
-            vec2(reach * 0.72, reach * 0.72),
-            vec2(reach * 0.42, reach * 0.42),
-        ),
-        GradientFrom::TopRight => (
-            rect.right_top(),
-            pos2(rect.right() - w * 0.62, rect.top()),
-            vec2(reach * 0.72, reach * 0.72),
-            vec2(reach * 0.42, reach * 0.42),
-        ),
-        GradientFrom::Top => (
-            pos2(rect.center().x - w * 0.2, rect.top()),
-            pos2(rect.center().x + w * 0.25, rect.top()),
-            vec2(w * 0.65, h * 0.8),
-            vec2(w * 0.5, h * 0.62),
-        ),
-        GradientFrom::Bottom => (
-            pos2(rect.center().x - w * 0.2, rect.bottom()),
-            pos2(rect.center().x + w * 0.25, rect.bottom()),
-            vec2(w * 0.65, h * 0.8),
-            vec2(w * 0.5, h * 0.62),
-        ),
-        GradientFrom::BottomLeft => (
-            rect.left_bottom(),
-            pos2(rect.left() + w * 0.62, rect.bottom()),
-            vec2(reach * 0.72, reach * 0.72),
-            vec2(reach * 0.42, reach * 0.42),
-        ),
-        GradientFrom::BottomRight => (
-            rect.right_bottom(),
-            pos2(rect.right() - w * 0.62, rect.bottom()),
-            vec2(reach * 0.72, reach * 0.72),
-            vec2(reach * 0.42, reach * 0.42),
-        ),
+    let (big, small) = (Vec2::splat(reach * 0.72), Vec2::splat(reach * 0.42));
+    let edge = |x: f32, y: f32| pos2(rect.left() + w * x, rect.top() + h * y);
+    let wide = (vec2(w * 0.65, h * 0.8), vec2(w * 0.5, h * 0.62));
+    let (main_at, second_at, (main_r, second_r)) = match from {
+        GradientFrom::TopLeft => (edge(0.0, 0.0), edge(0.62, 0.0), (big, small)),
+        GradientFrom::TopRight => (edge(1.0, 0.0), edge(0.38, 0.0), (big, small)),
+        GradientFrom::Top => (edge(0.3, 0.0), edge(0.75, 0.0), wide),
+        GradientFrom::Bottom => (edge(0.3, 1.0), edge(0.75, 1.0), wide),
+        GradientFrom::BottomLeft => (edge(0.0, 1.0), edge(0.62, 1.0), (big, small)),
+        GradientFrom::BottomRight => (edge(1.0, 1.0), edge(0.38, 1.0), (big, small)),
     };
-    glow(mesh, second_at, second_r, colours.second.gamma_multiply(0.75));
-    glow(mesh, main_at, main_r, colours.main.gamma_multiply(0.95));
+    let [window, main, second] = [colours.window, colours.main, colours.second].map(channels);
+    shaded(ctx, rect, |at| {
+        let under = mix(window, second, 0.75 * falloff(at, second_at, second_r));
+        mix(under, main, 0.95 * falloff(at, main_at, main_r))
+    })
 }
 
-/// Where the light is, kept between frames.
-#[derive(Clone, Default)]
-struct Light {
-    at: Option<Pos2>,
-    last: f32,
+/// How much of a light at `from`, reaching `reach`, falls at `at`: all of it
+/// in the middle, and none, without an edge, at its rim.
+fn falloff(at: Pos2, from: Pos2, reach: Vec2) -> f32 {
+    let fade = 1.0 - smooth(((at - from) / reach).length());
+    fade * fade
 }
 
-fn cursor_light(
-    ctx: &egui::Context,
-    mesh: &mut Mesh,
-    painter: &Canvas,
-    rect: Rect,
-    time: f32,
-    pointer: Option<Pos2>,
-    colours: Colours,
-) {
-    let id = egui::Id::unique("backdrop-cursor-light");
-    let mut light: Light = if painter.preview {
-        Light::default()
-    } else {
-        ctx.data(|data| data.get_temp(id)).unwrap_or_default()
-    };
-    let dt = (time - light.last).clamp(0.0, 0.1);
-    light.last = time;
-    // With the cursor away, the light wanders slowly about the middle.
-    let target = pointer.unwrap_or_else(|| {
-        rect.center()
-            + vec2((time * 0.21).sin() * rect.width() * 0.25, (time * 0.17).cos() * rect.height() * 0.2)
-    });
-    let at = light.at.unwrap_or(target);
-    let next = at + (target - at) * (1.0 - (-dt * 4.0).exp());
-    light.at = Some(next);
-
-    fill(mesh, rect, colours.window);
+/// The song's colours as a light behind the page. It follows the mouse; with
+/// none it wanders slowly about the middle.
+fn cursor_light(ctx: &egui::Context, rect: Rect, t: f32, cursor: drift::Cursor, colours: Colours) -> Mesh {
+    let roam = rect.center()
+        + vec2(
+            ((t * 0.21).sin() + 0.35 * (t * 0.13 + 1.0).sin()) * rect.width() * 0.22,
+            ((t * 0.17).cos() + 0.35 * (t * 0.29).sin()) * rect.height() * 0.18,
+        );
+    let at = roam + (cursor.at - roam) * smooth(cursor.near.min(1.0));
     let small = rect.width().min(rect.height());
-    glow(mesh, rect.right_bottom(), Vec2::splat(small * 0.9), colours.second.gamma_multiply(0.45));
-    glow(mesh, next, Vec2::splat(small * 0.70), colours.main.gamma_multiply(0.75));
-    glow(mesh, next, Vec2::splat(small * 0.34), additive(colours.main, 0.22));
-    flush(painter, mesh);
-    if !painter.preview {
-        ctx.data_mut(|data| data.insert_temp(id, light));
-    }
+    // It breathes a little.
+    let breath = 1.0 + 0.05 * (t * 0.37).sin();
+    let [window, main, second] = [colours.window, colours.main, colours.second].map(channels);
+    let text = channels(colours.text);
+    shaded(ctx, rect, |pos| {
+        let corner = falloff(pos, rect.right_bottom(), Vec2::splat(small * 1.1));
+        let far = falloff(pos, rect.left_top(), Vec2::splat(small * 0.9));
+        let wide = falloff(pos, at, Vec2::splat(small * 0.85 * breath));
+        let close = falloff(pos, at, Vec2::splat(small * 0.40 * breath));
+        let under = mix(mix(window, second, 0.50 * corner), main, 0.16 * far);
+        let lit = mix(under, main, 0.85 * wide);
+        readable(mix(lit, [255.0; 3], 0.07 * close), text)
+    })
 }
 
 // --- the album cover, its edges spread to the window's -----------------------
@@ -921,7 +1033,6 @@ fn around(rect: Rect, j: usize) -> Pos2 {
 fn album_cover(mesh: &mut Mesh, rect: Rect, colours: Colours) {
     fill(mesh, rect, colours.window);
     let Some(edges) = colours.edges else {
-        glow(mesh, rect.center(), rect.size() * 0.6, colours.main);
         return;
     };
     let cover = cover_rect(rect);
@@ -974,7 +1085,7 @@ mod tests {
             let mut drew = false;
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 let rect = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0));
-                paint(ui, rect, backdrop, GradientFrom::TopRight, colours(), 30, Quality::High, 0);
+                paint(ui, rect, backdrop, colours(), Look::default());
                 drew = true;
             });
             output.textures_delta.clear();
@@ -986,10 +1097,10 @@ mod tests {
     fn only_live_backdrops_ask_for_frames_and_fewer_behind_other_windows() {
         use std::time::Duration;
         for backdrop in Backdrop::ALL {
-            let front = frame_interval(backdrop, 30, true, false);
+            let front = frame_interval(backdrop, 30, true, false, false);
             assert_eq!(front.is_some(), backdrop.animated(), "{backdrop:?}");
-            assert_eq!(frame_interval(backdrop, 30, true, true), None, "minimized {backdrop:?}");
-            if let (Some(front), Some(behind)) = (front, frame_interval(backdrop, 30, false, false)) {
+            assert_eq!(frame_interval(backdrop, 30, true, true, false), None, "minimized {backdrop:?}");
+            if let (Some(front), Some(behind)) = (front, frame_interval(backdrop, 30, false, false, false)) {
                 assert!(front <= Duration::from_millis(67) && behind >= front * 2);
             }
         }
@@ -1017,7 +1128,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             let rect = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0));
-            paint(ui, rect, Backdrop::Gradient, GradientFrom::TopRight, colours(), 30, Quality::High, 0);
+            paint(ui, rect, Backdrop::Gradient, colours(), Look::default());
         });
         output.textures_delta.clear();
         let meshes = output
@@ -1031,32 +1142,93 @@ mod tests {
     #[test]
     fn the_fps_setting_paces_live_backdrops_within_bounds() {
         use std::time::Duration;
-        let every = |fps, focused| frame_interval(Backdrop::Sakura, fps, focused, false).unwrap();
+        let every = |fps, focused| frame_interval(Backdrop::Sakura, fps, focused, false, false).unwrap();
         assert_eq!(every(20, true), Duration::from_secs_f32(1.0 / 20.0));
         assert_eq!(every(20, false), Duration::from_secs_f32(1.0 / 10.0));
         assert_eq!(every(1, true), Duration::from_secs_f32(1.0 / 5.0), "never below 5 fps");
         assert_eq!(every(240, true), Duration::from_secs_f32(1.0 / 60.0), "never above 60 fps");
-        assert_eq!(frame_interval(Backdrop::AlbumCover, 60, true, false), None);
+        assert_eq!(frame_interval(Backdrop::AlbumCover, 60, true, false, false), None);
         assert_eq!(
-            frame_interval(Backdrop::Aurora, 30, true, false),
+            frame_interval(Backdrop::Sky, 30, true, false, plates::slow(Backdrop::Sky, 0.0)),
             Some(Duration::from_secs_f32(1.0 / 15.0)),
             "drifting scenes run at half"
         );
+        assert!(!plates::slow(Backdrop::Sakura, 0.0));
     }
 
     #[test]
     fn lower_quality_draws_less() {
+        let ctx = egui::Context::default();
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(1400.0, 850.0));
-        let vertices = |quality: Quality| {
-            DETAIL.with(|detail| detail.set(quality.factor()));
-            let mut mesh = Mesh::default();
-            glow(&mut mesh, rect.center(), Vec2::splat(300.0), Color32::WHITE);
-            mesh.vertices.len()
-        };
-        let (low, medium, high) = (vertices(Quality::Low), vertices(Quality::Medium), vertices(Quality::High));
-        assert!(low < medium && medium < high, "{low} {medium} {high}");
-        assert!(low * 2 < high);
+        for backdrop in Backdrop::ALL.into_iter().filter(|b| b.is_picture()) {
+            let count = |quality: Quality| {
+                let picture = Picture {
+                    backdrop,
+                    colours: colours(),
+                    look: Look { quality, ..Look::default() },
+                    rect,
+                    texture: Some(egui::TextureId::User(1)),
+                    tick: 0,
+                };
+                let meshes = draw(&ctx, picture, Some(egui::TextureId::User(2)), &[], 100.0, Vec2::ZERO, drift::Cursor::default());
+                meshes.iter().map(|mesh| mesh.indices.len()).sum::<usize>() / 3
+            };
+            let (low, medium, high) = (count(Quality::Low), count(Quality::Medium), count(Quality::High));
+            assert!(low < medium && medium < high, "{backdrop:?} {low} {medium} {high}");
+            assert!(high < 9_000, "{backdrop:?} {high} triangles");
+        }
         assert_eq!(Quality::default(), Quality::Medium);
+    }
+
+    #[test]
+    fn the_amount_sets_how_much_there_is() {
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(1400.0, 850.0));
+        for backdrop in Backdrop::ALL.into_iter().filter(|b| b.amount_of().is_some()) {
+            let count = |amount: u32| {
+                let picture = Picture {
+                    backdrop,
+                    colours: colours(),
+                    look: Look { amount, ..Look::default() },
+                    rect,
+                    texture: Some(egui::TextureId::User(1)),
+                    tick: 0,
+                };
+                let cursor = drift::Cursor { at: rect.center(), near: 1.0 };
+                let meshes = draw(&ctx, picture, Some(egui::TextureId::User(2)), &[], 100.0, Vec2::ZERO, cursor);
+                meshes.iter().flat_map(|mesh| &mesh.vertices).map(|v| u64::from(v.color.a()) + u64::from(v.color.g())).sum::<u64>()
+            };
+            assert!(count(0) < count(100) && count(100) < count(200), "{backdrop:?}");
+        }
+    }
+
+    /// Whatever the cover, the window is coloured to its corners, those are
+    /// brighter than the middle, and the text can be read everywhere.
+    #[test]
+    fn the_dynamic_gradient_is_bright_in_the_corners_and_readable() {
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(1400.0, 850.0));
+        let covers = [0x8c1420, 0x142c8c, 0x91790a, 0x4c4c4e, 0x1c1424, 0x0a8c4a, 0xd0d0d0];
+        for (window, text) in [(0x121216, 0xffffff), (0x140a0c, 0xf4e8ea), (0xf6f2f2, 0x201818)] {
+            for main in covers {
+                for from in GradientFrom::ALL {
+                    let colours = Colours {
+                        window: rgb(window),
+                        text: rgb(text),
+                        main: rgb(main),
+                        second: rgb(covers[(main as usize) % covers.len()]),
+                        whole: true,
+                        ..colours()
+                    };
+                    let mesh = whole_gradient(&ctx, rect, from, colours);
+                    let words = channels(rgb(text));
+                    for vertex in &mesh.vertices {
+                        let much = contrast(channels(vertex.color), words);
+                        assert!(much >= 4.5, "{main:06x} on {window:06x}: {much}");
+                    }
+                }
+            }
+        }
     }
 
     /// With the music display running, the background asks for no frames of
@@ -1069,7 +1241,7 @@ mod tests {
                 let input = egui::RawInput { time: Some(time), ..Default::default() };
                 let mut output = ctx.run_ui(input, |ui| {
                     let rect = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0));
-                    paint(ui, rect, Backdrop::CursorLight, GradientFrom::TopRight, colours(), 20, Quality::High, 0);
+                    paint(ui, rect, Backdrop::CursorLight, colours(), Look { fps: 20, ..Look::default() });
                     if visualiser {
                         crate::theme::visualiser_frame(ui.ctx(), Some(60));
                     }
@@ -1083,7 +1255,7 @@ mod tests {
             });
             let mut output = ctx.run_ui(egui::RawInput { time: Some(10.02), ..Default::default() }, |ui| {
                 let rect = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0));
-                paint(ui, rect, Backdrop::CursorLight, GradientFrom::TopRight, colours(), 20, Quality::High, 0);
+                paint(ui, rect, Backdrop::CursorLight, colours(), Look { fps: 20, ..Look::default() });
             });
             output.textures_delta.clear();
             let wait = wait.lock().unwrap().expect("a frame was asked for");
@@ -1103,7 +1275,7 @@ mod tests {
             let input = egui::RawInput { time: Some(time), ..Default::default() };
             let mut output = ctx.run_ui(input, |ui| {
                 let rect = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0));
-                paint(ui, rect, Backdrop::Aurora, GradientFrom::TopRight, colours(), 20, Quality::High, dim);
+                paint(ui, rect, Backdrop::CursorLight, colours(), Look { fps: 10, dim, ..Look::default() });
             });
             output.textures_delta.clear();
             output
@@ -1120,6 +1292,46 @@ mod tests {
         assert!(!std::sync::Arc::ptr_eq(&first, &shown(10.21, 0)), "the next step moves");
         let bright = shown(10.22, 0);
         assert!(!std::sync::Arc::ptr_eq(&bright, &shown(10.23, 40)), "dimming shows at once");
+    }
+
+    /// At no speed it stands still, asks for no frames of its own and keeps
+    /// its picture; changing the speed moves nothing to another place.
+    #[test]
+    fn at_no_speed_a_background_stands_still() {
+        let ctx = egui::Context::default();
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        ctx.set_request_repaint_callback(move |info| seen.lock().unwrap().push(info.delay));
+        let shown = |time: f64, speed: u32| {
+            let input = egui::RawInput { time: Some(time), ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| {
+                let rect = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0));
+                paint(ui, rect, Backdrop::CursorLight, colours(), Look { speed, ..Look::default() });
+            });
+            output.textures_delta.clear();
+            let mesh = output.shapes.iter().find_map(|shape| match &shape.shape {
+                Shape::Mesh(mesh) => Some(mesh.clone()),
+                _ => None,
+            });
+            mesh.expect("a picture")
+        };
+        for step in 0..40 {
+            shown(1.0 + f64::from(step) * 0.05, 0);
+        }
+        asked.lock().unwrap().clear();
+        let first = shown(3.2, 0);
+        assert!(std::sync::Arc::ptr_eq(&first, &shown(4.7, 0)));
+        assert!(asked.lock().unwrap().is_empty(), "{:?}", asked.lock().unwrap());
+        // Sixty minutes on and the speed up again: it goes on from there.
+        let next = shown(3600.0, 100);
+        let moved = first
+            .vertices
+            .iter()
+            .zip(&next.vertices)
+            .map(|(a, b)| a.color.r().abs_diff(b.color.r()))
+            .max()
+            .unwrap();
+        assert!(moved < 12, "it jumped: {moved}");
     }
 
     #[test]
@@ -1148,17 +1360,45 @@ mod tests {
     }
 
     #[test]
-    fn only_live_backdrops_set_their_own_header_tint() {
-        for backdrop in Backdrop::ALL {
-            assert_eq!(header_tint(backdrop, colours()).is_some(), backdrop.animated(), "{backdrop:?}");
+    fn a_choice_the_file_does_not_know_is_the_default_one() {
+        for (text, backdrop) in [("\"sakura\"", Backdrop::Sakura), ("\"volcano\"", Backdrop::Plain), ("7", Backdrop::Plain), ("null", Backdrop::Plain)] {
+            assert_eq!(serde_json::from_str::<Backdrop>(text).unwrap(), backdrop, "{text}");
         }
-        // The scenes keep their own colour whatever the song.
+        assert_eq!(serde_json::from_str::<Quality>("\"ultra\"").unwrap(), Quality::Medium);
+        assert_eq!(serde_json::from_str::<GradientFrom>("\"middle\"").unwrap(), GradientFrom::TopRight);
+        assert_eq!(serde_json::from_str::<TopColour>("[]").unwrap(), TopColour::Song);
+        for choice in TopColour::ALL {
+            let text = serde_json::to_string(&choice).unwrap();
+            assert_eq!(serde_json::from_str::<TopColour>(&text).unwrap(), choice);
+        }
+        for backdrop in Backdrop::ALL {
+            let text = serde_json::to_string(&backdrop).unwrap();
+            assert_eq!(serde_json::from_str::<Backdrop>(&text).unwrap(), backdrop);
+        }
+    }
+
+    /// One song, one colour at the top, over every live background; one
+    /// picture, one colour, whichever scene shows it.
+    #[test]
+    fn the_top_colour_follows_one_rule() {
+        let ctx = egui::Context::default();
+        let song = header_tint(&ctx, Backdrop::StarryNight, TopColour::Song, colours());
+        assert!(song.is_some());
         let mut other = colours();
         other.main = rgb(0xffee00);
-        assert_eq!(
-            header_tint(Backdrop::StarryNight, colours()),
-            header_tint(Backdrop::StarryNight, other)
-        );
+        for backdrop in Backdrop::ALL {
+            let tint = |choice, colours| header_tint(&ctx, backdrop, choice, colours);
+            assert_eq!(tint(TopColour::Song, colours()), song.filter(|_| backdrop.animated()), "{backdrop:?}");
+            assert_eq!(tint(TopColour::None, colours()), None);
+            if backdrop.is_picture() {
+                let own = tint(TopColour::Picture, colours());
+                assert!(own.is_some());
+                assert_eq!(own, tint(TopColour::Picture, other), "{backdrop:?} took the song's");
+            }
+        }
+        let picture = |backdrop| header_tint(&ctx, backdrop, TopColour::Picture, colours());
+        assert_eq!(picture(Backdrop::StarryNight), picture(Backdrop::Constellation));
+        assert_ne!(picture(Backdrop::StarryNight), picture(Backdrop::Sakura));
     }
 
     #[test]

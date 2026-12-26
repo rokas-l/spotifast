@@ -4,6 +4,30 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+/// Custom build: a whole number from the settings file, kept within bounds.
+/// What is no number at all becomes `usual`: a value that fails to read would
+/// take every other setting with it.
+fn bounded<'de, D: serde::Deserializer<'de>>(deserializer: D, bounds: (u32, u32), usual: u32) -> Result<u32, D::Error> {
+    let saved = serde_json::Value::deserialize(deserializer)?.as_f64();
+    Ok(saved.map_or(usual, |number| number.round().clamp(f64::from(bounds.0), f64::from(bounds.1)) as u32))
+}
+
+fn read_backdrop_fps<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    bounded(deserializer, (5, 60), 30)
+}
+
+fn read_backdrop_dim<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    bounded(deserializer, (0, 80), 0)
+}
+
+fn read_twofold<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    bounded(deserializer, (0, 200), 100)
+}
+
+fn read_backdrop_tint<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    bounded(deserializer, (0, 100), 0)
+}
+
 /// Local Library identity only. Never sent to Spotify as a context URI.
 pub const LIKED_SONGS_KEY: &str = "spotifast:liked-songs";
 
@@ -331,11 +355,30 @@ pub struct Settings {
     pub gradient_from: crate::backdrop::GradientFrom,
     /// Custom build: frames a second for the live backgrounds while Spotifast
     /// is in front; half that behind other windows.
+    #[serde(deserialize_with = "read_backdrop_fps")]
     pub backdrop_fps: u32,
     /// Custom build: how much detail the live backgrounds draw.
     pub backdrop_quality: crate::backdrop::Quality,
     /// Custom build: how much darker the background is drawn, 0 to 80 percent.
+    #[serde(deserialize_with = "read_backdrop_dim")]
     pub backdrop_dim: u32,
+    /// Custom build: how fast the live backgrounds move, 0 (still) to 200
+    /// percent.
+    #[serde(deserialize_with = "read_twofold")]
+    pub backdrop_speed: u32,
+    /// Custom build: how many petals, flakes, stars and so on they have, 0 to
+    /// 200 percent.
+    #[serde(deserialize_with = "read_twofold")]
+    pub backdrop_amount: u32,
+    /// Custom build: how much they follow the mouse, 0 to 200 percent.
+    #[serde(deserialize_with = "read_twofold")]
+    pub backdrop_mouse: u32,
+    /// Custom build: how much the pictures take the song's colour, 0 to 100
+    /// percent.
+    #[serde(deserialize_with = "read_backdrop_tint")]
+    pub backdrop_tint: u32,
+    /// Custom build: what colours the top of the pages over a live background.
+    pub backdrop_top: crate::backdrop::TopColour,
     /// A spectrum or waveform of the playing song behind the player bar.
     pub player_bar_vis: PlayerBarVis,
     /// Allow clicks on the player bar background to cycle visualizer modes.
@@ -552,6 +595,11 @@ impl Default for Settings {
             backdrop_fps: 30,
             backdrop_quality: crate::backdrop::Quality::Medium,
             backdrop_dim: 0,
+            backdrop_speed: 100,
+            backdrop_amount: 100,
+            backdrop_mouse: 100,
+            backdrop_tint: 0,
+            backdrop_top: crate::backdrop::TopColour::Song,
             player_bar_vis: PlayerBarVis::Off,
             player_bar_vis_click: true,
             visualizer_fps: crate::milkdrop::DEFAULT_FPS,
@@ -742,6 +790,35 @@ impl Settings {
             port: self.proxy_port.clone(),
             username: self.proxy_username.clone(),
         }
+    }
+
+    /// Custom build: how the backgrounds are to look, for drawing them.
+    pub fn backdrop_look(&self) -> crate::backdrop::Look {
+        crate::backdrop::Look {
+            from: self.gradient_from,
+            fps: self.backdrop_fps,
+            quality: self.backdrop_quality,
+            dim: self.backdrop_dim,
+            speed: self.backdrop_speed,
+            amount: self.backdrop_amount,
+            mouse: self.backdrop_mouse,
+            tint: self.backdrop_tint,
+        }
+    }
+
+    /// Custom build: every background setting as it comes, but for which
+    /// background it is.
+    pub fn reset_backdrop_look(&mut self) {
+        let usual = Self::default();
+        self.gradient_from = usual.gradient_from;
+        self.backdrop_fps = usual.backdrop_fps;
+        self.backdrop_quality = usual.backdrop_quality;
+        self.backdrop_dim = usual.backdrop_dim;
+        self.backdrop_speed = usual.backdrop_speed;
+        self.backdrop_amount = usual.backdrop_amount;
+        self.backdrop_mouse = usual.backdrop_mouse;
+        self.backdrop_tint = usual.backdrop_tint;
+        self.backdrop_top = usual.backdrop_top;
     }
 
     pub fn library_pins(&self) -> Vec<String> {
@@ -1977,6 +2054,50 @@ mod tests {
         let json = serde_json::to_string(&settings).unwrap();
         let restored: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(restored.slow_app_banner, settings.slow_app_banner);
+    }
+
+    /// One value the file gets wrong must not take the others with it.
+    #[test]
+    fn background_settings_read_leniently_and_within_bounds() {
+        let read = |text: &str| serde_json::from_str::<Settings>(text).unwrap();
+        let odd = read(
+            r#"{"volume": 1234, "backdrop": "volcano", "gradient_from": 3, "backdrop_quality": null,
+                "backdrop_top": "rainbow", "backdrop_speed": -20, "backdrop_amount": 9999,
+                "backdrop_mouse": "fast", "backdrop_tint": 40.4, "backdrop_fps": 1, "backdrop_dim": 300}"#,
+        );
+        assert_eq!(odd.volume, 1234, "the rest is kept");
+        assert_eq!(odd.backdrop, crate::backdrop::Backdrop::Plain);
+        assert_eq!(odd.backdrop_top, crate::backdrop::TopColour::Song);
+        assert_eq!((odd.backdrop_speed, odd.backdrop_amount, odd.backdrop_mouse), (0, 200, 100));
+        assert_eq!((odd.backdrop_tint, odd.backdrop_fps, odd.backdrop_dim), (40, 5, 80));
+        // A file from before these settings has them as they come.
+        let old = read(r#"{"backdrop": "sakura"}"#);
+        assert_eq!(old.backdrop, crate::backdrop::Backdrop::Sakura);
+        assert_eq!(old.backdrop_look(), crate::backdrop::Look::default());
+    }
+
+    #[test]
+    fn resetting_the_background_settings_keeps_the_background() {
+        let mut settings = Settings {
+            backdrop: crate::backdrop::Backdrop::Aurora,
+            backdrop_speed: 10,
+            backdrop_amount: 0,
+            backdrop_mouse: 200,
+            backdrop_tint: 90,
+            backdrop_dim: 60,
+            backdrop_fps: 60,
+            backdrop_quality: crate::backdrop::Quality::Low,
+            backdrop_top: crate::backdrop::TopColour::None,
+            gradient_from: crate::backdrop::GradientFrom::Bottom,
+            volume: 77,
+            ..Settings::default()
+        };
+        let again: Settings = serde_json::from_str(&settings.encode().unwrap()).unwrap();
+        assert_eq!(again.backdrop_look(), settings.backdrop_look(), "saved and read back");
+        settings.reset_backdrop_look();
+        assert_eq!(settings.backdrop_look(), crate::backdrop::Look::default());
+        assert_eq!(settings.backdrop_top, crate::backdrop::TopColour::Song);
+        assert_eq!((settings.backdrop, settings.volume), (crate::backdrop::Backdrop::Aurora, 77));
     }
 }
 

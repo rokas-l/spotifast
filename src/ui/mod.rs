@@ -417,7 +417,15 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                 if app.album_pages.get(id).is_some_and(|page| page.prerelease.is_some()));
             // Countdown pages own their hero gradient. The generic artwork wash
             // otherwise leaves an unrelated color band behind the search bar.
-            if !countdown && let Some((left, right)) = art_wash {
+            if app.settings.backdrop.animated() {
+                let top = ui
+                    .ctx()
+                    .data(|data| data.get_temp::<Option<Color32>>(Id::new(BACKDROP_HEADER)))
+                    .flatten();
+                if let Some(top) = top.filter(|_| !countdown) {
+                    crate::backdrop::header_wash(ui, header_rect(rect, scrolled), top);
+                }
+            } else if !countdown && let Some((left, right)) = art_wash {
                 let strength = if overview { 0.55 } else { 0.85 };
                 paint_two_tone_wash(
                     ui,
@@ -427,14 +435,7 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                     palette.window,
                 );
             } else if !countdown
-                && let Some((top, bottom)) = if app.settings.backdrop.animated() {
-                    ui.ctx()
-                        .data(|data| data.get_temp::<Option<Color32>>(Id::new(BACKDROP_HEADER)))
-                        .flatten()
-                        .map(|top| (top, Color32::TRANSPARENT))
-                } else {
-                    header_wash(&palette, overview, tint)
-                }
+                && let Some((top, bottom)) = header_wash(&palette, overview, tint)
             {
                 widgets::paint_vertical_gradient(ui, header_rect(rect, scrolled), top, bottom);
             }
@@ -1130,21 +1131,33 @@ pub(crate) fn backdrop_on(app: &App) -> bool {
 /// playing cover's two main colours, easing from one song to the next.
 pub(crate) fn backdrop_colours(app: &mut App, ctx: &egui::Context) -> crate::backdrop::Colours {
     let palette = app.palette;
-    let theme = app.now_playing_art_url().and_then(|url| app.art_theme_for(&url));
+    let playing = app.now_playing_art_url();
+    let theme = playing.as_ref().and_then(|url| app.art_theme_for(url));
+    // A new song's cover takes a moment to be read. Until then the last
+    // song's colours stay, rather than the theme's showing in between.
+    let last = Id::unique("backdrop-last-cover");
+    let theme = match (theme, playing) {
+        (Some(theme), _) => {
+            ctx.data_mut(|data| data.insert_temp(last, theme));
+            Some(theme)
+        }
+        (None, Some(_)) => ctx.data(|data| data.get_temp::<crate::art_theme::ArtTheme>(last)),
+        (None, None) => None,
+    };
     let edges = theme.map(|theme| theme.edges.map(|[r, g, b]| Color32::from_rgb(r, g, b)));
     let art = theme
         .and_then(|art| crate::art_theme::wash(&art, palette.dark, app.settings.art_vibrance.max(0.6)));
-    let (main, second) = art.unwrap_or((
-        blend(palette.window, palette.accent, 0.45),
-        blend(palette.window, palette.accent, 0.25),
-    ));
+    // A black and white cover gives greys, not the theme's green.
+    let plain = if theme.is_some_and(|art| art.grey) { palette.text } else { palette.accent };
+    let (main, second) =
+        art.unwrap_or((blend(palette.window, plain, 0.36), blend(palette.window, plain, 0.25)));
     let ease = |name: &'static str, colour: Color32| {
         let [r, g, b, _] = colour.to_srgba_unmultiplied();
         let channel = |axis: &'static str, value: u8| {
             ctx.animate_value_with_time(
                 Id::new(("backdrop-colour", name, axis)),
                 f32::from(value),
-                crate::motion::seconds(ctx, 0.45),
+                crate::motion::seconds(ctx, 0.9),
             )
             .round() as u8
         };
@@ -1170,18 +1183,31 @@ fn paint_backdrop(app: &mut App, ui: &egui::Ui) {
     }
     let ctx = ui.ctx().clone();
     let colours = backdrop_colours(app, &ctx);
-    let header = crate::backdrop::header_tint(app.settings.backdrop, colours);
+    let header = crate::backdrop::header_tint(&ctx, app.settings.backdrop, app.settings.backdrop_top, colours);
+    // Eased from one to the next, the picture's own as well as the song's.
+    let header = header.map(|to| {
+        let id = Id::unique("backdrop-header-eased");
+        let time = ctx.input(|input| input.time);
+        let (from, last) = ctx.data(|data| data.get_temp::<([f32; 4], f64)>(id)).unwrap_or((to.to_array().map(f32::from), time));
+        let much = 1.0 - (-(time - last).clamp(0.0, 0.25) as f32 * 5.0).exp();
+        let to = to.to_array().map(f32::from);
+        let now: [f32; 4] = std::array::from_fn(|k| from[k] + (to[k] - from[k]) * much);
+        let there = now.iter().zip(&to).all(|(now, to)| (now - to).abs() < 0.6);
+        ctx.data_mut(|data| data.insert_temp(id, (if there { to } else { now }, time)));
+        if !there {
+            ctx.request_repaint_after(std::time::Duration::from_millis(33));
+        }
+        let [r, g, b, a] = now.map(|channel| channel.round() as u8);
+        Color32::from_rgba_premultiplied(r, g, b, a)
+    });
     ui.ctx()
         .data_mut(|data| data.insert_temp(Id::new(BACKDROP_HEADER), header));
     crate::backdrop::paint(
         ui,
         ui.max_rect(),
         app.settings.backdrop,
-        app.settings.gradient_from,
         colours,
-        app.settings.backdrop_fps,
-        app.settings.backdrop_quality,
-        app.settings.backdrop_dim,
+        app.settings.backdrop_look(),
     );
     if app.settings.backdrop == crate::backdrop::Backdrop::AlbumCover {
         paint_backdrop_cover(app, ui);

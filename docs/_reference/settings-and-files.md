@@ -491,11 +491,16 @@ Settings that exist only in this build, all in `settings.json`:
 | `art_theme` | `true` | Colour the whole app from the playing cover |
 | `art_vibrance` | `1.0` | How colourful that theme is, 0 to 2 |
 | `accent_colour` | `theme` | The accent over any theme but Dynamic: `theme` keeps the theme's own, or a colour such as `#a77bff`. Anything else reads as `theme`. A colour too close to the window is shown lighter or darker so it stays readable |
-| `backdrop` | `plain` | The background: `plain`, `gradient`, `album_cover`, `starry_night`, `sky`, `aurora`, `cursor_light`, `constellation`, `sakura`, `sakura_dusk`, `palm_beach`, `ocean_sunset`, `snowy_mountains`, `rainy_city` or `fireflies` |
+| `backdrop` | `plain` | The background: `plain`, `gradient`, `album_cover`, `starry_night`, `sky`, `aurora`, `cursor_light`, `constellation`, `sakura`, `sakura_dusk`, `palm_beach`, `ocean_sunset`, `snowy_mountains`, `rainy_city`, `fireflies`, `misty_pines` or `above_clouds` |
 | `gradient_from` | `top_right` | Where `gradient` spreads from: a corner, `top` or `bottom` |
 | `backdrop_fps` | `30` | Frames a second for moving backgrounds, 5 to 60 |
 | `backdrop_quality` | `medium` | Their detail: `low`, `medium` or `high` |
 | `backdrop_dim` | `0` | How much darker the background is drawn, 0 to 80 percent |
+| `backdrop_speed` | `100` | How fast it moves, 0 (still) to 200 percent |
+| `backdrop_amount` | `100` | How many petals, flakes, drops, stars and so on, 0 to 200 percent |
+| `backdrop_mouse` | `100` | How much it follows the mouse, 0 to 200 percent |
+| `backdrop_tint` | `0` | How much the picture takes the song's colour, 0 to 100 percent |
+| `backdrop_top` | `song` | What colours the top of each page over a moving background: `song`, `picture` or `none` |
 
 This build ignores `check_for_updates` and `update_automatically`, since its
 releases are not signed yet.

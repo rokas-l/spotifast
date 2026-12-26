@@ -25,9 +25,17 @@ with this build here, not there.
     Ocean sunset, Misty pines, Above the clouds, Rainy city.
   - Following the mouse: Cursor light, Constellation, Snowy mountains,
     Fireflies.
-  - Dimming, frame rate and quality are adjustable. Moving backgrounds run at
-    half the rate behind other windows, and stop while Spotifast is minimized
-    or covered.
+  - Movement speed, amount (of petals, snow, rain, stars and so on), mouse
+    movement, a tint in the song's colour, dimming, frame rate and quality are
+    adjustable, each shown where it does something, with a button that resets
+    them all.
+  - **Top colour**: the colour at the top of each page comes from the song, the
+    same over every moving background, from the picture, or not at all.
+  - The pictures are toned as they are read, so that text can be read on them
+    with their colours kept.
+  - Moving backgrounds run at half the rate behind other windows, and stop
+    while Spotifast is minimized or covered. The frame rate does not change how
+    fast things move, and at a speed of 0% nothing is drawn again.
   - The painted scenes are pictures in `assets/backdrops/`, with light movement
     drawn over them. `draw.ps1` there draws all twelve from code alone, with the
     shapes, light and water in `draw/`. The app itself does not need it.

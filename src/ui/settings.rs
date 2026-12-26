@@ -1414,6 +1414,36 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             "Fewer stars, flakes and leaves, and simpler glows, use less CPU and GPU.".to_string(),
         )
         .when(app.settings.backdrop.animated()),
+        RowText::new(
+            "Movement speed".to_string(),
+            "How fast the background moves. At 0% it stands still and uses no CPU or GPU.".to_string(),
+        )
+        .when(app.settings.backdrop.animated()),
+        RowText::new(
+            "Amount".to_string(),
+            app.settings.backdrop.amount_of().unwrap_or_default().to_string(),
+        )
+        .when(app.settings.backdrop.amount_of().is_some()),
+        RowText::new(
+            "Mouse movement".to_string(),
+            "How much the background follows your mouse. At 0% it does not.".to_string(),
+        )
+        .when(app.settings.backdrop.animated()),
+        RowText::new(
+            "Song colour tint".to_string(),
+            "Colour the picture with the playing song's cover.".to_string(),
+        )
+        .when(app.settings.backdrop.is_picture()),
+        RowText::new(
+            "Top colour".to_string(),
+            "What colours the top of each page. From the song, it is the same over every background.".to_string(),
+        )
+        .when(app.settings.backdrop.animated()),
+        RowText::new(
+            "Reset background settings".to_string(),
+            "Put everything here back as it was at first. Your background stays.".to_string(),
+        )
+        .when(app.settings.backdrop != crate::backdrop::Backdrop::Plain),
     ];
     if in_tab(Tab::Backgrounds) && section_matches(&needle, &backgrounds, &background_rows) {
         any_visible = true;
@@ -1478,6 +1508,41 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     widgets::wrapped_chips(ui, &palette, &options, app.settings.backdrop_quality)
                 {
                     app.settings.backdrop_quality = choice;
+                    changed = true;
+                }
+            });
+            let settings = &mut app.settings;
+            for (row, percent, most) in [
+                (5, &mut settings.backdrop_speed, 200),
+                (6, &mut settings.backdrop_amount, 200),
+                (7, &mut settings.backdrop_mouse, 200),
+                (8, &mut settings.backdrop_tint, 100),
+            ] {
+                filtered_row(ui, &palette, &needle, &backgrounds, &background_rows[row], |ui| {
+                    changed |= setting_slider(
+                        ui,
+                        &palette,
+                        percent,
+                        0..=most,
+                        |slider| slider.step_by(5.0),
+                        |value| value.speed(1.0).suffix("%"),
+                    )
+                    .changed();
+                });
+            }
+            filtered_row(ui, &palette, &needle, &backgrounds, &background_rows[9], |ui| {
+                use crate::backdrop::TopColour;
+                let options = TopColour::ALL.map(|choice| (choice, choice.name()));
+                if let Some(choice) =
+                    widgets::wrapped_chips(ui, &palette, &options, app.settings.backdrop_top)
+                {
+                    app.settings.backdrop_top = choice;
+                    changed = true;
+                }
+            });
+            filtered_row(ui, &palette, &needle, &backgrounds, &background_rows[10], |ui| {
+                if theme::soft_button(ui, &palette, None, "Reset", false).clicked() {
+                    app.settings.reset_backdrop_look();
                     changed = true;
                 }
             });
