@@ -11,7 +11,7 @@ $options.GenerateInMemory = $true
 foreach ($name in 'System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Numerics.dll') { [void]$options.ReferencedAssemblies.Add($name) }
 Add-Type -Path (Get-ChildItem (Join-Path $PSScriptRoot 'draw\*.cs')).FullName -CompilerParameters $options
 New-Item -ItemType Directory -Force $Out | Out-Null
-$scenes = [ordered]@{ sakura = [Sakura]; sakura_dusk = [SakuraDusk]; palm_beach = [PalmBeach]; snowy_mountains = [SnowyMountains]; }
+$scenes = [ordered]@{ sakura = [Sakura]; sakura_dusk = [SakuraDusk]; palm_beach = [PalmBeach]; snowy_mountains = [SnowyMountains]; ocean_sunset = [OceanSunset]; starry_night = [NightLake+Starry]; aurora = [NightLake+Aurora]; }
 foreach ($name in $scenes.Keys) {
   if ($Only -and $name -ne $Only) { continue }
   [Kit]::W = $Width; [Kit]::H = [int]($Width * 9 / 16); [Kit]::Passes = $(if ($Passes) { $Passes } else { 40 })

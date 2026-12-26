@@ -51,9 +51,9 @@ public static class Nature {
   }
   /// A sheet of small round clouds in rows, thin and thick: how dense along `ray`, and in Y how lit the side towards the light is.
   public static Vector2 Flock(Vector3 ray, Vector2 to, float scale, float seed, float gaps) {
-    float t = scale / (Math.Max(0, ray.Y) + .075f), x = ray.X * t + seed, z = ray.Z * t; float wx = Kit.Fbm(x * .55f + 7, z * .55f, 4), wz = Kit.Fbm(x * .55f + 31, z * .55f + 5, 4); x += wx * .9f; z += wz * .9f;
-    Func<float, float, int, float> thick = (a, b, n) => { float s = 0, w = .5f, q = a * 1.7f + b * .5f, r = b * 3.1f - a * .8f; for (int k = 0; k < n; k++) { s += w * (1 - 2.1f * Math.Abs(Kit.N2(q, r))); float m = q * 1.62f + r * 1.18f + 5.1f; r = r * 1.62f - q * 1.18f + 2.7f; q = m; w *= .5f; } return s; };
-    float broad = Kit.Fbm(x * .42f + 11, z * .60f + 3, 4) * 1.5f - gaps; float d = thick(x, z, 6), e = thick(x + to.X * .13f, z + to.Y * .13f, 4); return new Vector2(d * .62f + broad - .18f, d - e);
+    float t = scale / (Math.Max(0, ray.Y) + .075f), x = ray.X * t + seed, z = ray.Z * t; float wx = Kit.Fbm(x * .55f + 7, z * .55f, 4), wz = Kit.Fbm(x * .55f + 31, z * .55f + 5, 4); x += wx * .34f; z += wz * .34f;
+    Func<float, float, int, float> thick = (a, b, n) => { float s = 0, w = .5f, q = a * 3.6f + b * 1.0f, r = b * 5.6f - a * 1.5f; for (int k = 0; k < n; k++) { s += w * (1 - 2.1f * Math.Abs(Kit.N2(q, r))); float m = q * 1.62f + r * 1.18f + 5.1f; r = r * 1.62f - q * 1.18f + 2.7f; q = m; w *= .5f; } return s; };
+    float broad = Kit.Fbm(x * .42f + 11, z * .60f + 3, 4) * 1.5f - gaps; float d = thick(x, z, 6), e = thick(x + to.X * .06f, z + to.Y * .06f, 4); return new Vector2(d * .62f + broad - .18f, d - e);
   }
   /// Still or rippled water from `shore` down, mirroring the picture above it.
   /// `eye` is the eye's height over it in metres; `ripple(x, z, far)` gives the slopes of its face and in Z how rough it is below what can be seen.
