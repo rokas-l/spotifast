@@ -32,6 +32,20 @@ use std::sync::Mutex;
 /// The version this build is.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Whether this build's own releases can update it. They are tagged
+/// `custom-X.Y.Z` with one unsigned `Spotifast-Windows-x64.zip`, which the
+/// updater cannot read, so for now nothing is checked or downloaded and
+/// "Check for updates" opens [`RELEASES_PAGE`] instead.
+///
+/// To turn it on, every release needs what `fastframe_update` looks for: a tag
+/// `vX.Y.Z`, the archive under the name it expects, `checksums.txt`, and
+/// `checksums.txt.sig` made with the private key that belongs to
+/// `assets/update-public-key.hex`.
+pub const SIGNED_RELEASES: bool = false;
+
+/// The newest release, for people to download by hand.
+pub const RELEASES_PAGE: &str = "https://github.com/rokas-l/spotifast/releases/latest";
+
 /// Where the release files are.
 const DOWNLOADS: &str = "https://github.com/rokas-l/spotifast/releases/download";
 
@@ -108,6 +122,9 @@ pub fn offer(release: &str, automatic: bool, newest_run: Option<&str>) -> Offer 
 /// helper took it and this process must quit now; it relaunches Spotifast
 /// with `arguments` once the new version is in place.
 pub fn install_kept(automatic: bool, newest_run: Option<&str>, arguments: Vec<String>) -> bool {
+    if !SIGNED_RELEASES {
+        return false;
+    }
     let updater = Updater::new(CONFIG, NoNetwork);
     let prepared = match updater.kept() {
         Ok(Some(prepared)) => prepared,

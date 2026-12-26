@@ -65,10 +65,11 @@ cargo build --release --no-default-features --features soloist-native-audio
 The program is `target\release\spotifast.exe`. MilkDrop is left out of this
 set of features.
 
-Fresh settings disable upstream update checks and automatic updates. If you
-import settings, check **Settings → App → Update automatically** is off.
-Upstream updates would replace this build. Get custom updates from
-[GitHub Releases](https://github.com/rokas-l/spotifast/releases).
+This build does not look for updates, download them or install them by itself,
+whatever the imported settings say. **Settings → App → Check for updates on
+GitHub** opens the [newest release](https://github.com/rokas-l/spotifast/releases/latest).
+The updater is still in the code. `SIGNED_RELEASES` in `src/updates.rs` turns
+it on, and says what the releases need first.
 
 Close Spotifast before replacing its exe, and do not start an older or official
 build on this build's settings: a version that does not know one of the values

@@ -1644,9 +1644,9 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 ));
                 app.show_update = true;
             }
-            // Settings filtered down to the automatic update switch.
+            // Settings filtered down to how updates arrive.
             "settings-updates" => {
-                app.winamp.demo_settings_filter = Some("Update automatically".into());
+                app.winamp.demo_settings_filter = Some("Updates".into());
             }
             // The update window of a copy that can't update itself, for
             // each way Spotifast is installed.
@@ -4793,7 +4793,7 @@ mod tests {
             ("MilkDrop window", Role::CheckBox),
             ("Equalizer", Role::CheckBox),
             ("Clear artwork", Role::Button),
-            ("Check for updates", Role::Button),
+            ("Check for updates on GitHub", Role::Button),
         ] {
             assert!(
                 tree.nodes
@@ -5128,7 +5128,7 @@ mod tests {
             ("without a cover", "Compact track list"),
             ("Ctrl+0", "Interface zoom"),
             ("Rust", "About"),
-            ("installs them the next time", "Update automatically"),
+            ("look for updates by itself", "New versions"),
         ] {
             let query = if cfg!(target_os = "macos") && query == "Ctrl+0" {
                 "Cmd+0"
@@ -10277,9 +10277,8 @@ mod tests {
             for title in [
                 "Keep music playing when the window closes",
                 "Start with your computer",
-                "Automatic update checks",
+                "New versions",
                 "Equalizer",
-                "Update automatically",
             ] {
                 let text = settings_text(&ctx, &mut app, title);
                 assert!(

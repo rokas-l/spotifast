@@ -1338,6 +1338,8 @@ pub struct App {
     pub collapsed_folders: Vec<String>,
     /// A newer release than this build, once GitHub has said so.
     pub update: Option<crate::updates::Release>,
+    /// [`crate::updates::SIGNED_RELEASES`], which tests of the updater set.
+    pub signed_releases: bool,
     last_update_check: Option<Instant>,
     pub update_checking: bool,
     pub show_update: bool,
@@ -2042,6 +2044,7 @@ impl App {
             pending_pastes: Vec::new(),
             collapsed_folders: session.collapsed_folders.clone(),
             update: None,
+            signed_releases: crate::updates::SIGNED_RELEASES,
             last_update_check: None,
             update_checking: false,
             show_update: false,
@@ -5627,7 +5630,8 @@ impl App {
 
         // Not on a metered connection or without internet: the check waits
         // for a connection that will do, and checking by hand still works.
-        if self.settings.check_for_updates
+        if self.can_update()
+            && self.settings.check_for_updates
             && !self.offline
             && !self.downloads_wait()
             && self
@@ -17779,7 +17783,20 @@ impl App {
         }
     }
 
+    /// Whether the updater has releases it can read: this build's once they
+    /// are signed, or the local ones a demo is given.
+    pub fn can_update(&self) -> bool {
+        self.signed_releases || !self.update_source.is_github()
+    }
+
     fn check_for_updates(&mut self, manual: bool) {
+        if !self.can_update() {
+            if manual {
+                self.actions
+                    .push(Action::OpenUrl(crate::updates::RELEASES_PAGE.into()));
+            }
+            return;
+        }
         if self.update_checking
             || (self.offline && self.update_source.is_github())
             || !matches!(
@@ -18377,7 +18394,8 @@ impl App {
             deadlines.push(self.last_eviction + EVICT_EVERY);
         }
         // A check or a download on its way wakes the app when it answers.
-        if self.settings.check_for_updates
+        if self.can_update()
+            && self.settings.check_for_updates
             && !self.offline
             && !self.downloads_wait()
             && !self.update_checking
@@ -34273,6 +34291,8 @@ mod tests {
         app.eviction_owed = false;
         app.settings.check_for_updates = true;
         app.last_update_check = None;
+        assert_eq!(app.next_pass(), None, "no check without signed releases");
+        app.signed_releases = true;
         near(&app, OVERDUE_RETRY);
         app.update_checking = true;
         assert_eq!(app.next_pass(), None, "a check on its way wakes the app");
@@ -36924,6 +36944,7 @@ mod tests {
             ),
         ] {
             let mut app = headless_app();
+            app.signed_releases = true;
             app.settings.check_for_updates = true;
             app.last_update_check = None;
             app.follows_reachability = follows;
@@ -40308,6 +40329,34 @@ mod tests {
         };
         app.handle_backend_events(vec![Event::UpdateDownloaded(Err("reset".into()))]);
         assert!(matches!(app.update_download, DownloadState::Failed(_)));
+    }
+
+    /// The updater cannot read this build's unsigned releases, so it is never
+    /// asked and nothing claims to be up to date: checking by hand opens the
+    /// release page, and the switches from another build do nothing.
+    #[test]
+    fn without_signed_releases_checking_opens_the_release_page() {
+        let mut app = headless_app();
+        app.signed_releases = false;
+        app.settings.check_for_updates = true;
+        app.settings.update_automatically = true;
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            app.background_frame(ui.ctx());
+        });
+        output.textures_delta.clear();
+        assert!(app.last_update_check.is_none() && !app.update_checking);
+        app.actions.clear();
+        app.apply(Action::CheckForUpdates, &ctx);
+        assert!(app.last_update_check.is_none() && !app.update_checking);
+        assert!(
+            matches!(app.actions.as_slice(), [Action::OpenUrl(url)]
+                if url == "https://github.com/rokas-l/spotifast/releases/latest"),
+            "{:?}",
+            app.actions
+        );
+        assert!(app.toasts.is_empty());
+        app.backend.shutdown();
     }
 
     #[test]

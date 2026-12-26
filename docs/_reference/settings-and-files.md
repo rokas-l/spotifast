@@ -496,6 +496,9 @@ Settings that exist only in this build, all in `settings.json`:
 | `backdrop_quality` | `medium` | Their detail: `low`, `medium` or `high` |
 | `backdrop_dim` | `0` | How much darker the background is drawn, 0 to 80 percent |
 
+This build ignores `check_for_updates` and `update_automatically`, since its
+releases are not signed yet.
+
 A `settings.json` that cannot be read is copied to `settings.json.bad` beside it
 before the defaults replace it. Later ones become `settings.json.bad-2` and
 `settings.json.bad-3`.
@@ -528,7 +531,7 @@ update badge for checking its layout. `update-aur`, `update-homebrew`,
 `update-apt`, `update-copr`, `update-nixos`, `update-deb`, `update-flatpak` and
 `update-appimage` open the update window of a copy that can't update itself,
 installed that way. `update-ready` opens it with a download ready to install,
-`settings-updates` filters Settings down to **Update automatically**, and
+`settings-updates` filters Settings down to **Updates**, and
 `settings-equalizer` to the equalizer, with a preset applied. `personal-app` shows the introduction to
 registering Spotifast for a listener on a shared grant, and `slow-banner` the
 banner suggesting it when Spotify slows the shared sign-in down. `audio-key-banner` shows the banner for a song
