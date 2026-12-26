@@ -6439,9 +6439,9 @@ impl App {
                 ..MediaState::default()
             },
         };
+        #[cfg(all(windows, not(test), not(feature = "demo")))]
+        crate::discord_presence::update(&state, &self.dirs.config, self.settings.discord_rpc);
         if let Some(controls) = &mut self.media_controls {
-            #[cfg(all(windows, not(test), not(feature = "demo")))]
-            crate::discord_presence::update(&state, &self.dirs.config);
             controls.update(state);
         }
         let playing = self.now_playing().is_some_and(|now| now.playing);

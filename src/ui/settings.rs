@@ -2692,6 +2692,25 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         });
     }
 
+    #[cfg(windows)]
+    if in_tab(Tab::App) {
+        let heading = "Discord";
+        let title = "Discord Rich Presence (RPC)";
+        let rows = [RowText::new(
+            title,
+            "Show the current Spotify track and artist on your Discord profile. Pausing or turning this off clears the activity. Requires Discord desktop.",
+        )];
+        if section_matches(&needle, heading, &rows) {
+            any_visible = true;
+            section(ui, &palette, heading, |ui| {
+                filtered_row(ui, &palette, &needle, heading, &rows[0], |ui| {
+                    changed |= widgets::switch(ui, &palette, title, &mut app.settings.discord_rpc)
+                        .changed();
+                });
+            });
+        }
+    }
+
     let storage = gettext(locale, "Storage");
     let mut storage_rows = [
         RowText::new(

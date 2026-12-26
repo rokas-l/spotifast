@@ -744,6 +744,7 @@ pub(crate) fn run() -> eframe::Result<()> {
             };
             Ok(Box::new(Shell {
                 app,
+                last_pass: std::time::Instant::now(),
                 recovery_checked: false,
                 #[cfg(windows)]
                 thumbbar,
@@ -1338,6 +1339,8 @@ mod native_window_tests {
 /// and, when the window goes away, hands the state back for the next window.
 struct Shell {
     app: fastframe_shell::Held<app::App>,
+    /// When the main window's last pass began, to pace mouse movement.
+    last_pass: std::time::Instant,
     /// Whether this window's first frame checked that a monitor shows it.
     recovery_checked: bool,
     #[cfg(windows)]
@@ -1536,8 +1539,18 @@ impl eframe::App for Shell {
         false
     }
 
-    #[cfg(feature = "demo")]
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        // Custom build: moves that arrive during the short wait join the
+        // next pass, so a moving mouse costs 60 passes a second at most.
+        if raw_input.viewport_id == egui::ViewportId::ROOT {
+            let held = ctx.input(|input| input.pointer.any_down());
+            let rest = spotifast::theme::pointer_rest(&raw_input.events, held, self.last_pass.elapsed());
+            if !rest.is_zero() {
+                std::thread::sleep(rest);
+            }
+            self.last_pass = std::time::Instant::now();
+        }
+        #[cfg(feature = "demo")]
         if let Some(drag) = self.drag.as_mut() {
             // The script owns the pointer: drop whatever the real one did.
             raw_input.events.retain(|event| {

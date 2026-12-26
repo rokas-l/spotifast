@@ -278,8 +278,15 @@ pub fn paint(
         }
     }
     if let Some(every) = every {
+        let every = every.as_secs_f64();
         // When the next step is due, a hair late rather than a hair early.
-        let wait = (at + every.as_secs_f64() - time).max(0.0) + 0.0005;
+        let mut wait = (at + every - time).max(0.0) + 0.0005;
+        // A visualiser already draws the window at least this often, so the
+        // step rides on its frame instead of asking for one between; the
+        // later ask only catches the visualiser stopping.
+        if crate::theme::visualiser_due(ctx).is_some_and(|due| due <= time + wait) {
+            wait += every;
+        }
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
     }
 }
@@ -903,6 +910,41 @@ mod tests {
         assert!(low < medium && medium < high, "{low} {medium} {high}");
         assert!(low * 2 < high);
         assert_eq!(Quality::default(), Quality::Medium);
+    }
+
+    /// With the music display running, the background asks for no frames of
+    /// its own: only for one a step later, in case the display stops.
+    #[test]
+    fn a_background_rides_on_the_visualisers_frames() {
+        let asked = |visualiser: bool| {
+            let ctx = egui::Context::default();
+            for time in [10.0, 10.01] {
+                let input = egui::RawInput { time: Some(time), ..Default::default() };
+                let mut output = ctx.run_ui(input, |ui| {
+                    let rect = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0));
+                    paint(ui, rect, Backdrop::CursorLight, GradientFrom::TopRight, colours(), 20, Quality::High, 0);
+                    if visualiser {
+                        crate::theme::visualiser_frame(ui.ctx(), Some(60));
+                    }
+                });
+                output.textures_delta.clear();
+            }
+            let wait = std::sync::Arc::new(std::sync::Mutex::new(None));
+            let seen = wait.clone();
+            ctx.set_request_repaint_callback(move |info| {
+                seen.lock().unwrap().get_or_insert(info.delay);
+            });
+            let mut output = ctx.run_ui(egui::RawInput { time: Some(10.02), ..Default::default() }, |ui| {
+                let rect = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0));
+                paint(ui, rect, Backdrop::CursorLight, GradientFrom::TopRight, colours(), 20, Quality::High, 0);
+            });
+            output.textures_delta.clear();
+            let wait = wait.lock().unwrap().expect("a frame was asked for");
+            wait.as_secs_f64()
+        };
+        let (alone, riding) = (asked(false), asked(true));
+        assert!(alone < 0.051, "{alone}");
+        assert!(riding > 0.05 && riding < 0.101, "{riding}");
     }
 
     /// The rest of the window may redraw far more often than the background

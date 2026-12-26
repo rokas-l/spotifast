@@ -384,6 +384,8 @@ pub struct Settings {
     /// macOS: keep Spotifast in the Dock and Cmd-Tab. Off makes it a
     /// menu-bar app, whose menu-bar icon is the way back (#837).
     pub mac_show_in_dock: bool,
+    /// Opt in to sharing the playing track with Discord desktop.
+    pub discord_rpc: bool,
     /// Ask GitHub once a day whether a newer release exists.
     pub check_for_updates: bool,
     /// A newer release on the same major version downloads in the
@@ -571,6 +573,7 @@ impl Default for Settings {
             tray_icon: TrayIcon::Colour,
             mac_notch_widget: false,
             mac_show_in_dock: true,
+            discord_rpc: false,
             check_for_updates: true,
             update_automatically: true,
             newest_run: None,

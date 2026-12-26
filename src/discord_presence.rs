@@ -16,7 +16,10 @@ struct Song {
     artist: String,
 }
 
-fn activity(state: &State) -> Option<Song> {
+fn activity(state: &State, enabled: bool) -> Option<Song> {
+    if !enabled {
+        return None;
+    }
     let track = state.track.as_ref()?;
     if !matches!(state.playback, Playback::Playing) || !track.id.starts_with("spotify:track:") {
         return None;
@@ -28,8 +31,11 @@ fn activity(state: &State) -> Option<Song> {
     })
 }
 
-pub(crate) fn update(state: &State, config: &std::path::Path) {
+pub(crate) fn update(state: &State, config: &std::path::Path, enabled: bool) {
     static TX: OnceLock<Option<watch::Sender<Option<Song>>>> = OnceLock::new();
+    if !enabled && TX.get().is_none() {
+        return;
+    }
     let Some(tx) = TX.get_or_init(|| {
         let path = config.join("discord-app-id.txt");
         let (tx, rx) = watch::channel(None);
@@ -58,7 +64,7 @@ pub(crate) fn update(state: &State, config: &std::path::Path) {
     if tx.is_closed() {
         return;
     }
-    let next = activity(state);
+    let next = activity(state, enabled);
     tx.send_if_modified(|prev| {
         if *prev == next {
             false
@@ -163,7 +169,7 @@ async fn run(id: &str, mut rx: watch::Receiver<Option<Song>>) {
                     }
                 };
                 if ready && rx.borrow().is_some() {
-                    sleep(Duration::from_secs(2)).await;
+                    let _ = timeout(Duration::from_secs(2), rx.wait_for(Option::is_none)).await;
                 }
             }
         }
@@ -186,13 +192,16 @@ mod tests {
             }),
             ..Default::default()
         };
-        let msg = command(activity(&s).as_ref(), 1);
+        let defaults: crate::settings::Settings = serde_json::from_str("{}").unwrap();
+        assert!(!defaults.discord_rpc);
+        assert!(command(activity(&s, false).as_ref(), 0)["args"]["activity"].is_null());
+        let msg = command(activity(&s, true).as_ref(), 1);
         assert_eq!(msg["args"]["activity"]["state"], "Artist");
         s.playback = Playback::Paused;
-        assert!(command(activity(&s).as_ref(), 2)["args"]["activity"].is_null());
+        assert!(command(activity(&s, true).as_ref(), 2)["args"]["activity"].is_null());
         s.playback = Playback::Playing;
         s.track.as_mut().unwrap().id = "spotify:local:private".into();
-        assert!(activity(&s).is_none());
+        assert!(activity(&s, true).is_none());
         assert!(label(&"曲".repeat(80)).len() <= 128);
     }
 }

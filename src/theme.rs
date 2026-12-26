@@ -1035,6 +1035,29 @@ pub fn repaint_after(ctx: &egui::Context, interval: std::time::Duration) {
     ctx.request_repaint_after(interval);
 }
 
+/// How long to hold a pass that only the mouse moving over the window asked
+/// for, `since` the last one began. A fast mouse on a fast display would
+/// otherwise lay the whole window out several hundred times a second to
+/// move a hover highlight. Clicks, drags, wheels and keys never wait.
+pub fn pointer_rest(events: &[egui::Event], held: bool, since: std::time::Duration) -> std::time::Duration {
+    const PACE: std::time::Duration = std::time::Duration::from_micros(16_600);
+    let only_moves = !events.is_empty()
+        && events.iter().all(|event| {
+            matches!(event, egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_))
+        });
+    if only_moves && !held {
+        PACE.saturating_sub(since)
+    } else {
+        std::time::Duration::ZERO
+    }
+}
+
+/// When a visualiser drawn in this pass or the last wants its next frame.
+pub fn visualiser_due(ctx: &egui::Context) -> Option<f64> {
+    let (due, pass) = ctx.data(|data| data.get_temp::<(f64, u64)>(egui::Id::unique("visualiser-frame-due")))?;
+    (pass.saturating_add(1) >= ctx.cumulative_pass_nr()).then_some(due)
+}
+
 /// Asks for a moving visualiser's next frame at `rate` frames a second, from
 /// [`crate::power::visualiser_fps`]: 0 is the display's own rate, and `None`
 /// asks for nothing, since nobody can see it.
@@ -1712,6 +1735,18 @@ pub(crate) mod tests {
     }
 
     /// A visualiser nobody can see asks for no frames at all.
+    #[test]
+    fn only_a_mouse_passing_over_waits_for_the_next_frame() {
+        use std::time::Duration;
+        let moved = egui::Event::PointerMoved(egui::pos2(1.0, 2.0));
+        let soon = Duration::from_millis(4);
+        assert_eq!(pointer_rest(&[moved.clone()], false, soon), Duration::from_micros(12_600));
+        assert_eq!(pointer_rest(&[moved.clone()], false, Duration::from_millis(40)), Duration::ZERO);
+        assert_eq!(pointer_rest(&[moved.clone()], true, soon), Duration::ZERO, "a drag stays smooth");
+        assert_eq!(pointer_rest(&[], false, soon), Duration::ZERO, "animations keep their own pace");
+        assert_eq!(pointer_rest(&[moved, egui::Event::Copy], false, soon), Duration::ZERO);
+    }
+
     #[test]
     fn an_unseen_visualiser_asks_for_no_frame() {
         let ctx = egui::Context::default();

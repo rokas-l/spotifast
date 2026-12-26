@@ -33,6 +33,13 @@ with this build here, not there.
   the result on the output you chose. It needs an output nobody hears, such as
   [VB-Audio Cable](https://vb-audio.com/Cable/) or an unused Voicemeeter
   input. `SPOTIFAST_SOLOIST_SINK` names a different one.
+- **Discord Rich Presence** on Windows is off by default. In Settings → App →
+  Discord, enable it to show the playing Spotify track and artist. Pause or
+  disable it to clear the activity. Local files are excluded. The Discord
+  desktop client must be running. The public application ID goes in
+  `discord-app-id.txt` beside `settings.json` before startup.
+- **Fewer redraws**: a mouse passing over the window redraws it 60 times a
+  second at most, and a moving background shares the music display's frames.
 - **Settings in parts**: Playback, Equalizer, Appearance, Backgrounds, Mini
   player, Account and App. Search still looks through all of them.
 
