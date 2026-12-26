@@ -321,7 +321,8 @@ struct Route {
     std::set<DWORD> moved;
     Render render;
     bool on = false;
-    ULONGLONG next_check = 0, next_sink = 0;
+    ULONGLONG next_check = 0, next_sink = 0, next_scan = 0;
+    std::wstring settled_system, settled_target;
     Route(DWORD pid, void *context, Event event, const WAVEFORMATEX &format)
         : root(pid), context(context), event(event), format(format) {
         CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&devices));
@@ -336,7 +337,9 @@ struct Route {
         for (DWORD pid : moved) policy.set(pid, L"");
         moved.clear();
     }
-    // Called often from the capture loop; does real work four times a second.
+    // Called often from the capture loop; looks at the outputs four times a
+    // second. Listing every process and audio session costs far more, so once
+    // the copy is playing that waits for an output to change, or two seconds.
     void tend(bool playing, bool heard) {
         if (!devices || !policy.available()) return;
         ULONGLONG now = GetTickCount64();
@@ -350,6 +353,10 @@ struct Route {
         target = chosen_device(devices.Get());
         if (!target) target = system;
         std::wstring system_id = device_id(system.Get()), target_id = device_id(target.Get());
+        if (on && now < next_scan && system_id == settled_system && target_id == settled_target) return;
+        next_scan = now + 2000;
+        settled_system = system_id;
+        settled_target = target_id;
         if (sink.empty() || now >= next_sink || sink == system_id || sink == target_id) {
             sink = find_sink(devices.Get(), {system_id, target_id});
             next_sink = now + 5000;
@@ -372,7 +379,7 @@ struct Route {
     void play(const float *samples, size_t count) {
         if (!on) return;
         render.queue.insert(render.queue.end(), samples, samples + count);
-        if (FAILED(render.pump())) { render.close(); off(); next_check = 0; }
+        if (FAILED(render.pump())) { render.close(); off(); next_check = 0; next_scan = 0; }
     }
 };
 }

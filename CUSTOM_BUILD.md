@@ -25,7 +25,7 @@ with this build here, not there.
   - The painted scenes are pictures in `assets/backdrops/`, with light movement
     drawn over them. `rainy_city.ps1` and
     `drawn_scenes.ps1` there draw four of them; `scenes.py` made the others in
-    Blender. The app uses and needs neither.
+    Blender, with `add_sun.ps1` painting the sun into two. The app uses and needs neither.
 - **Music only** (F8): a quiet view with just the playing song.
 - **22 Spotify-style EQ presets** in Settings → Equalizer.
   The ten-band fits target the six Spotify reference frequencies. The response

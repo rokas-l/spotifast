@@ -513,6 +513,26 @@ impl LikedSongs {
         self.server.fail(error);
     }
 
+    /// The time of a song liked now, later than the last one liked here:
+    /// songs saved together can fall in one tick of the clock, and their
+    /// order is all that says which was picked last.
+    fn next_stamp(&self) -> jiff::Timestamp {
+        let now = jiff::Timestamp::now();
+        let last = self
+            .changes
+            .values()
+            .filter(|change| !change.server_origin)
+            .filter_map(|change| track_timestamp(&change.item))
+            .max();
+        match last {
+            // A clock set back by more than this starts over from now.
+            Some(last) if last >= now && last.as_second() - now.as_second() < 2 => last
+                .checked_add(jiff::SignedDuration::from_micros(1))
+                .unwrap_or(now),
+            _ => now,
+        }
+    }
+
     pub fn change(&mut self, uri: String, saved: bool, track: Track) {
         self.synced = None;
         let (item, server_origin) = self
@@ -528,7 +548,7 @@ impl LikedSongs {
             .unwrap_or_else(|| {
                 (
                     SavedTrack {
-                        added_at: Some(jiff::Timestamp::now().to_string()),
+                        added_at: Some(self.next_stamp().to_string()),
                         track,
                     },
                     false,
@@ -656,7 +676,8 @@ impl LikedSongs {
             }
         }
         removed.sort_unstable();
-        additions.sort_by(|a, b| b.added_at.cmp(&a.added_at));
+        // As times, not text: "…64Z" would sort after "…641Z".
+        additions.sort_by_cached_key(|item| std::cmp::Reverse(track_timestamp(item)));
         let shift = Shift {
             added: additions.len() as u32,
             removed,
@@ -976,6 +997,20 @@ mod tests {
         assert!(view.error.is_some());
         assert!(!view.loading);
         assert!(songs.checkpoint("alice".into(), true).is_none());
+    }
+
+    #[test]
+    fn songs_liked_in_one_burst_keep_the_order_they_were_picked_in() {
+        let mut songs = loaded(10, 10);
+        // Descending names, so the map's own order cannot pass for theirs.
+        for n in (500..800).rev() {
+            songs.change(item(n).track.uri, true, item(n).track);
+        }
+        let mut view = PagedList::default();
+        songs.sync_view(&mut view);
+        for (at, n) in (500..800).enumerate() {
+            assert_eq!(view.items[at].track.uri, item(n).track.uri, "row {at}");
+        }
     }
 
     #[test]
