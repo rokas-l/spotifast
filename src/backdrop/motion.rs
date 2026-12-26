@@ -326,7 +326,7 @@ pub(super) fn curtains(texture: TextureId, view: View, t: f32, light: f32, song:
     let film = film(song, tint);
     let mut mesh = Mesh::with_texture(texture);
     let columns = super::scaled(56).max(30);
-    let bottom = view.place(pos2(0.0, 0.64)).y;
+    let bottom = view.place(pos2(0.0, 0.59)).y;
     let down = ((bottom - view.rect.top()) / view.rect.height()).clamp(0.05, 1.0);
     let rows: Vec<f32> = (0..=8).map(|i| down * i as f32 / 8.0).collect();
     for (part, way) in [(0.55, 1.0), (0.42, -0.7)] {
@@ -341,12 +341,12 @@ pub(super) fn curtains(texture: TextureId, view: View, t: f32, light: f32, song:
             let rays = 0.5 + 0.30 * (u * 9.0 - t * 0.45 + 1.6 * (u * 4.0 + t * 0.12).sin()).sin()
                 + 0.20 * (u * 33.0 + t * 0.85 + 2.0 * (u * 7.0).sin()).sin();
             let high = 0.80 + 0.20 * (t * 0.22 + u * 5.0 - v * 3.0).sin();
-            let hills = smooth((0.62 - v) / 0.07);
+            let hills = smooth((0.578 - v) / 0.05);
             let show = (part * (0.35 + 1.0 * rays) * high * hills).clamp(0.0, 1.0);
             // Brighter than it covers, so that a flare adds light.
             let ink = lit(film, light, show);
             let ink = Color32::from_rgba_premultiplied(ink.r(), ink.g(), ink.b(), (f32::from(ink.a()) * 0.72) as u8);
-            (pos2((u + push.x).clamp(0.0, 1.0), (v + push.y).clamp(0.0, 1.0)), ink)
+            (pos2((u + push.x).clamp(0.0, 1.0), (v + push.y).clamp(0.0, 0.572)), ink)
         });
     }
     mesh
@@ -423,10 +423,11 @@ pub(super) fn soft(mesh: &mut Mesh, centre: Pos2, radius: Vec2, core: f32, colou
 /// Light with a bright middle and a long faint rim, as a lamp in the air has.
 pub(super) fn gleam(mesh: &mut Mesh, centre: Pos2, radius: f32, colour: Color32, strength: f32) {
     let base = mesh.vertices.len() as u32;
-    let sides = (7.0 + radius * 0.35).clamp(8.0, 18.0) as u32;
-    let rings = [(0.22, 0.42), (0.52, 0.12), (1.0, 0.0)];
+    let sides = (6.0 + radius * 0.35).clamp(6.0, 18.0) as u32;
+    // Nobody can see the middle ring of a small one.
+    let rings: &[(f32, f32)] = if radius < 13.0 { &[(0.30, 0.30), (1.0, 0.0)] } else { &[(0.22, 0.42), (0.52, 0.12), (1.0, 0.0)] };
     mesh.colored_vertex(centre, additive(colour, strength));
-    for (out, left) in rings {
+    for &(out, left) in rings {
         for side in 0..sides {
             let (sin, cos) = (side as f32 / sides as f32 * TAU).sin_cos();
             mesh.colored_vertex(centre + vec2(cos, sin) * radius * out, additive(colour, strength * left));

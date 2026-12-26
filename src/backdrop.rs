@@ -983,15 +983,17 @@ fn cursor_light(ctx: &egui::Context, rect: Rect, t: f32, cursor: drift::Cursor, 
     // It breathes a little.
     let breath = 1.0 + 0.05 * (t * 0.37).sin();
     let [window, main, second] = [colours.window, colours.main, colours.second].map(channels);
+    // At its lightest it can still be read on, and so can all the rest.
     let text = channels(colours.text);
+    let (main, second) = (readable(main, text), readable(second, text));
+    let middle = readable(mix(main, [255.0; 3], 0.07), text);
     shaded(ctx, rect, |pos| {
         let corner = falloff(pos, rect.right_bottom(), Vec2::splat(small * 1.1));
         let far = falloff(pos, rect.left_top(), Vec2::splat(small * 0.9));
         let wide = falloff(pos, at, Vec2::splat(small * 0.85 * breath));
         let close = falloff(pos, at, Vec2::splat(small * 0.40 * breath));
         let under = mix(mix(window, second, 0.50 * corner), main, 0.16 * far);
-        let lit = mix(under, main, 0.85 * wide);
-        readable(mix(lit, [255.0; 3], 0.07 * close), text)
+        mix(mix(under, main, 0.85 * wide), middle, close)
     })
 }
 

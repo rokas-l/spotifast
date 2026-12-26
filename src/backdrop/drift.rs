@@ -138,7 +138,7 @@ pub(super) fn snow(mesh: &mut Mesh, view: View, t: f32, cursor: Cursor, amount: 
     let blown = wind(t * 0.8) / 0.8;
     let (across, down) = (rect.width() + 120.0, rect.height() + 60.0);
     for i in 0..count {
-        let near = rand(i, 11).powf(3.4);
+        let near = rand(i, 11).powf(2.6);
         let (round, y) = fallen(rand(i, 12) * down + t * (20.0 + near * 62.0), down);
         let seed = i.wrapping_mul(977).wrapping_add(round);
         let phase = t * (0.45 + rand(i, 14) * 0.8) + rand(i, 15) * TAU;
@@ -218,7 +218,7 @@ pub(super) fn stars(mesh: &mut Mesh, view: View, t: f32, stars: &[Star], count: 
         let at = view.place(star.at);
         let size = (0.9 + 1.0 * star.bright) * scale;
         gleam(mesh, at, size * 5.0, star.tint, 0.34 * shine);
-        soft(mesh, at, Vec2::splat(size), 0.3, additive(star.tint, 0.85 * shine));
+        soft(mesh, at, Vec2::splat(size * 1.2), 0.0, additive(star.tint, shine));
     }
 }
 
@@ -269,32 +269,22 @@ pub(super) fn constellation(
 ) {
     let line = colours.accent.lerp_to_gamma(Color32::WHITE, 0.65);
     let reach = 340.0 * cursor.near.clamp(1.0, 1.4);
-    let near: Vec<(Pos2, f32, &Star)> = stars
+    let all: Vec<Pos2> = stars.iter().take(count as usize).map(|star| view.place(star.at)).collect();
+    let near: Vec<(Pos2, f32, &Star)> = all
         .iter()
-        .take(count as usize)
-        .map(|star| (view.place(star.at), star))
-        .map(|(at, star)| (at, cursor.felt(at, reach), star))
+        .zip(stars)
+        .map(|(at, star)| (*at, cursor.felt(*at, reach), star))
         .filter(|(_, felt, _)| *felt > 0.0)
         .collect();
     for (i, (a, here, star)) in near.iter().enumerate() {
-        // Each star to its few nearest, so it is a figure and not a web.
-        let mut others: Vec<(f32, usize)> = near
-            .iter()
-            .enumerate()
-            .map(|(j, (b, _, _))| (a.distance(*b), j))
-            .filter(|(length, j)| *j != i && *length > 14.0 && *length < 230.0)
-            .collect();
-        others.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for (length, j) in others.into_iter().take(2) {
-            let (b, there, _) = near[j];
-            // Drawn once when each is the other's neighbour.
-            if j < i && {
-                let closer = near.iter().enumerate().filter(|(k, (c, _, _))| {
-                    let far = b.distance(*c);
-                    *k != j && *k != i && far > 14.0 && far < length
-                });
-                closer.count() < 2
-            } {
+        for (b, there, _) in &near[i + 1..] {
+            let length = a.distance(*b);
+            // Two stars are joined when no third lies nearer to both: a
+            // figure as people draw them, with no web and no slivers. All
+            // the stars are asked, so moving the mouse never redraws it.
+            if !(14.0..230.0).contains(&length)
+                || all.iter().any(|c| *c != *a && *c != *b && c.distance_sq(*a).max(c.distance_sq(*b)) < length * length)
+            {
                 continue;
             }
             let along = (b - *a) / length;

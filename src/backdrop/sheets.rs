@@ -33,9 +33,15 @@ impl Screen {
     fn mesh(&mut self, mesh: &Mesh, picture: Option<(&ColorImage, bool)>) {
         let [left, top, right, bottom] = self.clip;
         for corners in mesh.indices.chunks_exact(3) {
-            let [a, b, c] = [0, 1, 2].map(|k| mesh.vertices[corners[k] as usize]);
-            let area = (b.pos - a.pos).x * (c.pos - a.pos).y - (b.pos - a.pos).y * (c.pos - a.pos).x;
-            if area.abs() < 1e-9 {
+            // To the 256th of a pixel, as a graphics card does.
+            let [a, b, c] = [0, 1, 2].map(|k| {
+                let mut corner = mesh.vertices[corners[k] as usize];
+                corner.pos = ((corner.pos * 256.0).round() / 256.0).to_vec2().to_pos2();
+                corner
+            });
+            let cross = |a: Vec2, b: Vec2| f64::from(a.x) * f64::from(b.y) - f64::from(a.y) * f64::from(b.x);
+            let area = cross(b.pos - a.pos, c.pos - a.pos);
+            if area == 0.0 {
                 continue;
             }
             let low = a.pos.min(b.pos).min(c.pos);
@@ -48,10 +54,10 @@ impl Screen {
             let (y0, y1) = span(low.y, high.y, top, bottom);
             // Edges shared by two triangles belong to one of them only.
             let edge = |p: Pos2, q: Pos2, at: Pos2| {
-                let value = ((q - p).x * (at - p).y - (q - p).y * (at - p).x) * area.signum();
-                let along = (q - p) * area.signum();
+                let value = cross(q - p, at - p) * area.signum();
+                let along = (q - p) * area.signum() as f32;
                 let owned = along.y < 0.0 || (along.y == 0.0 && along.x > 0.0);
-                (value > 0.0 || (value == 0.0 && owned)).then_some(value / area.abs())
+                (value > 0.0 || (value == 0.0 && owned)).then_some((value / area.abs()) as f32)
             };
             for y in y0..y1 {
                 for x in x0..x1 {

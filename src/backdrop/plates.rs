@@ -122,16 +122,18 @@ fn open(bytes: &[u8], width: u32) -> Option<image::RgbImage> {
 /// this has a contrast of 4.5 to 1.
 const BRIGHT: f32 = 0.46;
 /// How much stronger its colours get, as toning down alone greys them.
-const RICH: f32 = 1.22;
+const RICH: f32 = 1.30;
 
 fn luma(pixel: &[u8]) -> f32 {
     (0.2126 * f32::from(pixel[0]) + 0.7152 * f32::from(pixel[1]) + 0.0722 * f32::from(pixel[2])) / 255.0
 }
 
 /// Tones a picture so that text can be read on it: its light places are
-/// brought down, its shadows hardly, and its colours kept strong. A night
-/// picture is dark enough and keeps its light. This is done once, when the
-/// picture is read, and not again as it is shown.
+/// brought down and its colours kept strong. The lighter it was the steeper
+/// the curve, or the haze of a day picture would come out as plain grey; and
+/// the few brightest places, such as the sun, still shine. A night picture is
+/// dark enough and keeps its light. This is done once, when the picture is
+/// read, and not again as it is shown.
 fn tone(picture: &mut image::RgbImage) {
     let mut counts = [0_usize; 256];
     for pixel in picture.pixels() {
@@ -146,8 +148,17 @@ fn tone(picture: &mut image::RgbImage) {
     });
     let light = light.unwrap_or(255).max(1) as f32 / 255.0;
     let keep = (BRIGHT / light).min(1.0);
+    let steep = 1.0 + 0.62 * (1.0 - keep);
+    let top = (BRIGHT + 2.4 * (1.0 - light)).min(0.88);
     let gains: Vec<f32> = (0..256)
-        .map(|at| 1.0 - (1.0 - keep) * (0.5 + 0.5 * (at as f32 / 255.0 / light).min(1.0)))
+        .map(|at| {
+            let at = (at as f32 / 255.0).max(0.002);
+            if keep == 1.0 {
+                return 1.0;
+            }
+            let over = ((at - light) / (1.0 - light).max(0.01)).max(0.0);
+            (BRIGHT * (at / light).min(1.0).powf(steep) + (top - BRIGHT) * over * (0.4 + 0.6 * over)) / at
+        })
         .collect();
     for pixel in picture.pixels_mut() {
         let grey = luma(&pixel.0) * 255.0;
