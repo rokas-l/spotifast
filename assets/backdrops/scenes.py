@@ -493,39 +493,6 @@ def sunset_sky():
                   dict(scale=1.0, **{"from": 0.40, "to": 0.66}, stretch=(0.7, 0.95, 1), dark=0x5a4a78, light=0xffb9a0, amount=0.95, seed=14.2))
     finish_world(n, c, 0.8); camera((0, 0, 0), (0, 10, 4.6), 26)
 
-def rainy_city():
-    """A window in the rain: drops in focus, the city behind them not."""
-    n = world(); _, _, c = sky(n, [(0.0, 0x3a3550), (0.2, 0x1e2440), (0.7, 0x0c1122)]); finish_world(n, c, 0.35); rng = random.Random(12)
-    dark, n = material("block"); n.add("ShaderNodeOutputMaterial", {0: n.add("ShaderNodeEmission", {0: col(0x0d1222), 1: 0.6}).outputs[0]})
-    lamps = []
-    for colour, power in ((0xffb866, 7), (0xffd9a0, 6), (0x8fc4ff, 5), (0xff6a5a, 6), (0xff8fc0, 4), (0x7ff0d8, 3)):
-        m, n = material("lamp"); n.add("ShaderNodeOutputMaterial", {0: n.add("ShaderNodeEmission", {0: col(colour), 1: float(power)}).outputs[0]}); lamps.append(m)
-    ball = []
-    for m in lamps:
-        bpy.ops.mesh.primitive_uv_sphere_add(segments=10, ring_count=6, radius=1, location=(0, -500, 0)); b = bpy.context.object; b.data.materials.append(m); ball.append(b)
-    pts = []
-    for row in range(3):
-        y = 55 + row * 40; x = -80 - row * 20
-        while x < 80 + row * 20:
-            w = rng.uniform(9, 18); top = rng.uniform(6, 20) + row * 9
-            v = [(x, y, -30), (x + w, y, -30), (x + w, y, top), (x, y, top)]; mesh("block", v, [(0, 1, 2, 3)], dark, False)
-            for gx in range(int(w / 1.8)):
-                for gz in range(int((top + 14) / 2.3)):
-                    if rng.random() < 0.17: pts.append((rng.choices(range(6), (5, 6, 2, 0.3, 0.3, 0.3))[0], Matrix.Translation((x + 1 + gx * 1.8, y - 0.5, top - 1.4 - gz * 2.3)) @ Matrix.Scale(rng.uniform(0.16, 0.34), 4)))
-            x += w + rng.uniform(0.3, 2)
-    for _ in range(110):
-        y = rng.uniform(22, 60); pts.append((rng.choices(range(6), (5, 3, 1, 4, 1.4, 1))[0], Matrix.Translation((rng.uniform(-0.8, 0.8) * y, y, rng.uniform(-9, -4.5))) @ Matrix.Scale(rng.uniform(0.12, 0.30), 4)))
-    scatter("lamp", ball, pts)
-    glass, n = material("water"); n.add("ShaderNodeOutputMaterial", {0: n.add("ShaderNodeBsdfGlass", {"Roughness": 0.0, "IOR": 1.33}).outputs[0]})
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=20, ring_count=12, radius=1, location=(0, -500, 0)); drop = bpy.context.object; drop.data.materials.append(glass); drop.data.shade_smooth(); pts = []
-    for i in range(1500):
-        r = 0.0011 + 0.0085 * rng.random() ** 5; x, z = rng.uniform(-0.62, 0.62), rng.uniform(-0.36, 0.36)
-        pts.append((0, Matrix.Translation((x, 1, z)) @ Matrix.Diagonal((r * rng.uniform(0.85, 1.1), r * 0.5, r * rng.uniform(1.0, 1.45), 1))))
-    for i in range(16):
-        x, z = rng.uniform(-0.6, 0.6), rng.uniform(-0.1, 0.36); 
-        for k in range(rng.randint(8, 26)):
-            r = 0.0075 * (0.9 ** k) + 0.0012; pts.append((0, Matrix.Translation((x + math.sin(z * 40) * 0.002, 1, z)) @ Matrix.Diagonal((r, r * 0.5, r * 1.3, 1)))); z += r * 2.4 + rng.random() * 0.008
-    scatter("drop", [drop], pts); camera((0, 0, 0), (0, 1, 0.0), 35, 1.0, 0.75)
 
 def fireflies():
     air = 0x36544f; n = world(); _, _, c = sky(n, [(0.0, 0x4a6f66), (0.25, 0x34524f), (0.7, 0x101f22)]); finish_world(n, c, 0.55); sun_lamp((0.35, 0.75, 0.6), 0xc8e4e0, 3.0, 4)

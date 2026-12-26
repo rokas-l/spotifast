@@ -55,7 +55,7 @@ impl Backdrop {
     ];
     pub fn name(self) -> &'static str {
         match self {
-            Self::Plain => "Plain",
+            Self::Plain => "Off, use theme",
             Self::Gradient => "Cover gradient",
             Self::StarryNight => "Starry night",
             Self::Sky => "Sunset sky",
@@ -71,6 +71,10 @@ impl Backdrop {
             Self::RainyCity => "Rainy city",
             Self::Fireflies => "Fireflies",
         }
+    }
+    /// Whether its colours come from the playing cover.
+    pub fn from_cover(self) -> bool {
+        matches!(self, Self::Gradient | Self::AlbumCover | Self::CursorLight | Self::Constellation)
     }
     /// Whether it answers the mouse.
     pub fn interactive(self) -> bool {

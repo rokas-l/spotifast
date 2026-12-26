@@ -39,6 +39,9 @@ with this build here, not there.
   disable it to clear the activity. Local files are excluded. The Discord
   desktop client must be running. The public application ID goes in
   `discord-app-id.txt` beside `settings.json` before startup.
+- **A theme or a background, never both**: picking a background pauses the
+  theme, picking a theme turns the background off, and turning the background
+  off brings the theme back.
 - **Fewer redraws**: a mouse passing over the window redraws it 60 times a
   second at most, and a moving background shares the music display's frames.
 - **Settings in parts**: Playback, Equalizer, Appearance, Backgrounds, Mini

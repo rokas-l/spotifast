@@ -5990,7 +5990,17 @@ impl App {
         self.settings.cached_palette(dark)
     }
 
+    /// Custom build: a background stands in for the theme. The two are one
+    /// choice: the theme is kept, unused, until the background is turned off.
+    pub fn background_on(&self) -> bool {
+        self.settings.backdrop != crate::backdrop::Backdrop::Plain
+    }
+
     fn theme_preference(&self) -> egui::ThemePreference {
+        // Every scene is dark, or shown dark enough for light text.
+        if self.background_on() {
+            return egui::ThemePreference::Dark;
+        }
         // One palette fixes light or dark; Follow system's light and dark
         // palettes keep following the system.
         if let Some(palette) = self.settings.fixed_palette() {
@@ -6026,7 +6036,9 @@ impl App {
             }
         }
         let dark = ctx.theme() == egui::Theme::Dark;
-        let mut palette = self.custom_palette(dark).unwrap_or_else(|| {
+        let background = self.background_on();
+        let chosen = if background { None } else { self.custom_palette(dark) };
+        let mut palette = chosen.unwrap_or_else(|| {
             if dark {
                 Palette::dark()
             } else {
@@ -6036,7 +6048,7 @@ impl App {
         // Custom build: the whole palette from the playing cover. Between
         // songs the colours blend over a moment instead of the screenshot
         // reveal below, which would be heavy once a song.
-        if self.settings.art_theme {
+        if self.settings.art_theme && !background {
             let art = self
                 .now_playing_art_url()
                 .and_then(|url| self.art_theme_for(&url))
@@ -6169,7 +6181,7 @@ impl App {
                 MenuCommand::ToggleMute => (Action::ToggleMute, false),
                 MenuCommand::CheckForUpdates => (Action::CheckForUpdates, false),
                 MenuCommand::OpenRepo => (
-                    Action::OpenUrl("https://github.com/crmne/spotifast".into()),
+                    Action::OpenUrl("https://github.com/rokas-l/spotifast".into()),
                     false,
                 ),
                 MenuCommand::Home => (Action::Open(Page::Home), true),
@@ -14441,6 +14453,7 @@ impl App {
                 self.mark_settings_dirty();
             }
             Action::SetTheme(choice) => {
+                self.settings.backdrop = crate::backdrop::Backdrop::Plain;
                 self.settings.art_theme = false;
                 self.settings.theme = choice;
                 self.settings.custom_theme = None;
@@ -14456,6 +14469,7 @@ impl App {
                 ctx.request_repaint();
             }
             Action::SetDynamicTheme => {
+                self.settings.backdrop = crate::backdrop::Backdrop::Plain;
                 self.settings.art_theme = true;
                 self.settings.theme = ThemeChoice::Dark;
                 self.settings.custom_theme = None;
@@ -14471,6 +14485,7 @@ impl App {
                     return;
                 }
                 if let Some(theme) = self.custom_themes.find(&filename) {
+                    self.settings.backdrop = crate::backdrop::Backdrop::Plain;
                     self.settings.art_theme = false;
                     self.settings.custom_theme_cache = Some(theme.clone());
                     self.settings.custom_theme = Some(filename);
@@ -14487,8 +14502,10 @@ impl App {
                 if listed.is_none_or(|theme| theme.is_some())
                     && self.settings.theme_pair.set(base, listed.flatten())
                 {
+                    self.settings.backdrop = crate::backdrop::Backdrop::Plain;
                     self.settings.art_theme = false;
                     self.mark_settings_dirty();
+                    ctx.set_theme(self.theme_preference());
                     self.apply_theme(ctx);
                 }
             }
@@ -27469,6 +27486,59 @@ mod tests {
         assert!(app.settings.art_theme);
     }
 
+    /// A theme and a background are one choice: whichever was picked last is
+    /// the only one on screen, and turning the background off brings the
+    /// theme back.
+    #[test]
+    fn a_theme_and_a_background_never_show_together() {
+        use crate::backdrop::Backdrop;
+        let mut app = test_app("theme-or-background");
+        let ctx = egui::Context::default();
+        let mut own = Palette::light();
+        own.accent = egui::Color32::RED;
+        app.custom_themes = theme::Catalog::preview(
+            vec![theme::CustomTheme { filename: "own.json".into(), palette: own }],
+            false,
+        );
+        let red = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            32, 32, image::Rgb([235, 20, 15]),
+        ));
+        app.last_art_theme = Some(crate::art_theme::extract(&red));
+        for pick in [
+            Action::SetTheme(ThemeChoice::Light),
+            Action::SetTheme(ThemeChoice::Dark),
+            Action::SetCustomTheme("own.json".into()),
+            Action::SetDynamicTheme,
+        ] {
+            app.settings.backdrop = Backdrop::Sakura;
+            app.apply(Action::SettingsChanged, &ctx);
+            app.apply(pick, &ctx);
+            assert!(!app.background_on(), "a theme turns the background off");
+            let theme = (app.settings.theme, app.settings.custom_theme.clone(), app.settings.art_theme);
+            let base = ctx.theme();
+
+            app.settings.backdrop = Backdrop::Sakura;
+            app.apply(Action::SettingsChanged, &ctx);
+            app.apply_theme(&ctx);
+            assert_eq!(app.palette, Palette::dark(), "a background pauses the theme");
+            assert!(app.art_fade.is_none(), "Dynamic too");
+            assert_eq!(ctx.theme(), egui::Theme::Dark);
+
+            app.settings.backdrop = Backdrop::Plain;
+            app.apply(Action::SettingsChanged, &ctx);
+            app.apply_theme(&ctx);
+            assert_eq!(ctx.theme(), base);
+            assert_eq!(
+                (app.settings.theme, app.settings.custom_theme.clone(), app.settings.art_theme),
+                theme,
+                "the theme comes back"
+            );
+            if app.settings.art_theme {
+                assert!(app.art_fade.is_some(), "Dynamic follows the cover again");
+            }
+        }
+    }
+
     #[test]
     fn music_only_can_be_opened_and_closed_without_changing_the_theme() {
         let mut app = test_app("music-only");
@@ -31646,7 +31716,7 @@ mod tests {
                 manual,
                 result: Ok(Some(crate::updates::Release {
                     version: "1.2.3".into(),
-                    url: "https://github.com/crmne/spotifast/releases/tag/v1.2.3".into(),
+                    url: "https://github.com/rokas-l/spotifast/releases/tag/v1.2.3".into(),
                     published_at: None,
                 })),
             }]);
@@ -31667,7 +31737,7 @@ mod tests {
         let mut app = headless_app();
         app.update = Some(crate::updates::Release {
             version: "1.2.3".into(),
-            url: "https://github.com/crmne/spotifast/releases/tag/v1.2.3".into(),
+            url: "https://github.com/rokas-l/spotifast/releases/tag/v1.2.3".into(),
             published_at: None,
         });
         app.update_download = DownloadState::Downloading {
@@ -31702,7 +31772,7 @@ mod tests {
         let mut app = headless_app();
         app.update = Some(crate::updates::Release {
             version: "1.2.3".into(),
-            url: "https://github.com/crmne/spotifast/releases/tag/v1.2.3".into(),
+            url: "https://github.com/rokas-l/spotifast/releases/tag/v1.2.3".into(),
             published_at: None,
         });
         app.update_checking = true;
@@ -31927,7 +31997,7 @@ mod tests {
             manual: false,
             result: Ok(Some(crate::updates::Release {
                 version: "1.2.3".into(),
-                url: "https://github.com/crmne/spotifast/releases/tag/v1.2.3".into(),
+                url: "https://github.com/rokas-l/spotifast/releases/tag/v1.2.3".into(),
                 published_at: None,
             })),
         }]);

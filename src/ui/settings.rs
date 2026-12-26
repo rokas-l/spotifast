@@ -64,7 +64,7 @@ impl<'a> RowText<'a> {
 }
 
 /// The guide to writing a palette file for the themes folder.
-const THEMES_GUIDE_URL: &str = "https://spotifast.rocks/settings-and-files/#custom-themes";
+const THEMES_GUIDE_URL: &str = "https://github.com/rokas-l/spotifast/blob/main/docs/_reference/settings-and-files.md#custom-themes";
 /// Saving the equalizer as a named preset, and deleting the saved preset
 /// that is in use (#702).
 fn eq_preset_controls(app: &mut App, ui: &mut egui::Ui, current: Option<&str>) {
@@ -844,7 +844,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     .clicked()
                 {
                     app.actions.push(Action::OpenUrl(
-                        "https://spotifast.rocks/getting-started/#make-a-spotify-app".into(),
+                        "https://github.com/rokas-l/spotifast/blob/main/docs/_guide/getting-started.md#register-spotifast-with-spotify-make-a-spotify-app".into(),
                     ));
                 }
             });
@@ -1367,7 +1367,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let player_bar_vis_click = gettext(locale, "Click player bar to change visualizer");
     // Follow system's own light and dark palettes. Omarchy's palette already
     // follows the desktop, so they are offered only without it.
-    let show_pair = !app.settings.art_theme && app.settings.custom_theme.is_none()
+    let dynamic_shown = app.settings.art_theme && !app.background_on();
+    let show_pair = !app.background_on() && !app.settings.art_theme && app.settings.custom_theme.is_none()
         && app.settings.theme == ThemeChoice::System
         && !app.custom_themes.follows_omarchy();
     let pair_row = |base: fastframe_theme::Base| {
@@ -1482,7 +1483,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         pair_row(fastframe_theme::Base::Dark),
         RowText::new(
             "Theme from album art".to_string(),
-            "Colour the whole app from the playing song's cover, with a gradient at the top of each page."
+            "The Dynamic theme: colours the whole app from the playing song's cover. Turns the background off."
                 .to_string(),
         ),
         RowText::new(
@@ -1490,7 +1491,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             "How colourful the album art theme is. 0% is grey, 100% the default, 200% as bold as it goes."
                 .to_string(),
         )
-        .when(app.settings.art_theme),
+        .when(dynamic_shown || app.settings.backdrop.from_cover()),
     ];
     for index in [8, 9, 10] {
         appearance_rows[index].available &= visualizers;
@@ -1511,8 +1512,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 theme_buttons_width,
                 |ui| {
                     ui.with_layout(Layout::top_down(Align::Max), |ui| {
-                        let dynamic = app.settings.art_theme;
-                        let selected = if dynamic {
+                        // With a background on, no theme is in use.
+                        let background = app.background_on();
+                        let dynamic = dynamic_shown;
+                        let selected = if background {
+                            std::borrow::Cow::Owned(format!("Background: {}", app.settings.backdrop.name()))
+                        } else if dynamic {
                             std::borrow::Cow::Borrowed("Dynamic")
                         } else {
                             app.settings
@@ -1528,7 +1533,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                 for choice in ThemeChoice::ALL {
                                     if ui
                                         .selectable_label(
-                                            !dynamic
+                                            !background && !dynamic
                                                 && app.settings.custom_theme.is_none()
                                                 && app.settings.theme == choice,
                                             choice.label(locale).as_ref(),
@@ -1550,7 +1555,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                 for theme in themes {
                                     if ui
                                         .selectable_label(
-                                            !dynamic && app.settings.custom_theme.as_deref()
+                                            !background && !dynamic && app.settings.custom_theme.as_deref()
                                                 == Some(theme.filename.as_str()),
                                             fastframe_theme::display_name(&theme.filename),
                                         )
@@ -1650,10 +1655,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 &appearance_rows[13],
                 |ui| {
                     let title = appearance_rows[13].title.clone();
-                    if widgets::switch(ui, &palette, &title, &mut app.settings.art_theme)
-                        .changed()
-                    {
-                        changed = true;
+                    let mut on = dynamic_shown;
+                    if widgets::switch(ui, &palette, &title, &mut on).changed() {
+                        if on {
+                            app.actions.push(Action::SetDynamicTheme);
+                        } else {
+                            app.settings.art_theme = false;
+                            changed = true;
+                        }
                     }
                 },
             );
@@ -1885,7 +1894,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let background_rows = [
         RowText::new(
             "Background".to_string(),
-            "What is drawn behind the whole window. Still ones cost nothing; the moving ones stop while Spotifast is covered or minimized.".to_string(),
+            "A picture behind the whole window, in place of a theme: picking one pauses your theme, and picking a theme turns this off. Still ones cost nothing; the moving ones stop while Spotifast is covered or minimized.".to_string(),
         ),
         RowText::new(
             "Gradient from".to_string(),
@@ -3310,16 +3319,7 @@ fn eq_curve(
     let color = if shown.on { palette.accent } else { palette.dim };
     // A soft fill under the curve, down to 0 dB, as Spotify draws it.
     let zero = y_of(0.0);
-    let mut fill = Vec::with_capacity(line.len() * 2);
-    for pair in line.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
-        fill.push(Shape::convex_polygon(
-            vec![a, b, pos2(b.x, zero), pos2(a.x, zero)],
-            color.gamma_multiply(0.18),
-            Stroke::NONE,
-        ));
-    }
-    painter.extend(fill);
+    painter.add(Shape::mesh(eq_fill(&line, zero, color.gamma_multiply(0.18))));
     painter.add(Shape::line(line, Stroke::new(2.5, color)));
     for (band, (hz, db)) in crate::eq::BANDS.iter().zip(shown.bands_db).enumerate() {
         let at = pos2(x_of(*hz), y_of(db + shown.preamp_db));
@@ -3338,6 +3338,23 @@ fn eq_curve(
         }
     }
     change
+}
+
+/// The shading between the curve and 0 dB, as plain triangles. Smoothed
+/// polygons will not do: where the curve lies on 0 dB they are slivers, and
+/// their smoothed corners reach right across the window.
+fn eq_fill(line: &[egui::Pos2], zero: f32, color: egui::Color32) -> egui::Mesh {
+    let mut mesh = egui::Mesh::default();
+    for (i, at) in line.iter().enumerate() {
+        mesh.colored_vertex(*at, color);
+        mesh.colored_vertex(egui::pos2(at.x, zero), color);
+        if i > 0 {
+            let b = i as u32 * 2;
+            mesh.add_triangle(b - 2, b - 1, b);
+            mesh.add_triangle(b - 1, b + 1, b);
+        }
+    }
+    mesh
 }
 
 #[cfg(test)]
@@ -3375,6 +3392,30 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A curve lying almost on 0 dB once drew a line across the window.
+    #[test]
+    fn the_equalizer_shading_stays_under_its_curve() {
+        let line: Vec<egui::Pos2> = (0..=240)
+            .map(|i| egui::pos2(100.0 + i as f32 * 2.0, 80.0 - 0.0004 * (i % 3) as f32))
+            .collect();
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.painter().add(super::eq_fill(&line, 80.0, egui::Color32::GREEN));
+        });
+        output.textures_delta.clear();
+        let inside = egui::Rect::from_min_max(egui::pos2(99.0, 78.0), egui::pos2(581.0, 82.0));
+        let mut seen = 0;
+        for shape in ctx.tessellate(output.shapes, 1.0) {
+            if let egui::epaint::Primitive::Mesh(mesh) = shape.primitive {
+                for vertex in mesh.vertices {
+                    assert!(inside.contains(vertex.pos), "{:?}", vertex.pos);
+                    seen += 1;
+                }
+            }
+        }
+        assert_eq!(seen, line.len() * 2);
     }
 
     /// Save preset saves the typed name, and the saved preset in use offers
@@ -3494,7 +3535,7 @@ mod tests {
         assert_eq!(
             RELEASE_NOTES_URL,
             format!(
-                "https://github.com/crmne/spotifast/releases/tag/v{}",
+                "https://github.com/rokas-l/spotifast/releases/tag/v{}",
                 env!("CARGO_PKG_VERSION")
             )
         );

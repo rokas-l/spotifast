@@ -1,5 +1,5 @@
-//! Custom build: the painted scenes. Each is one picture rendered in Blender
-//! (`assets/backdrops/scenes.py`), shown on a coarse grid whose corners move
+//! Custom build: the painted scenes. Each is one picture made ahead of time
+//! (`scenes.py` and `rainy_city.ps1` in `assets/backdrops/`), shown on a coarse grid whose corners move
 //! a little, so water ripples, branches sway and the aurora shimmers, with a
 //! few soft particles over it. The graphics card does the work: a frame is a
 //! few hundred vertices, however detailed the picture is.
@@ -47,7 +47,7 @@ pub(super) fn plate(backdrop: Backdrop) -> Option<&'static Plate> {
         Backdrop::PalmBeach => plate!("palm_beach", 0x5a4742, 0.66),
         Backdrop::OceanSunset => plate!("ocean_sunset", 0x4a3638, 0.74),
         Backdrop::SnowyMountains => plate!("snowy_mountains", 0x43506a, 0.64),
-        Backdrop::RainyCity => plate!("rainy_city", 0x0c0f1c, 0.50),
+        Backdrop::RainyCity => plate!("rainy_city", 0x2a3040, 0.88),
         Backdrop::Fireflies => plate!("fireflies", 0x16302d, 0.85),
     }
 }
@@ -211,7 +211,7 @@ fn motion(backdrop: Backdrop, uv: Pos2, t: f32) -> (Vec2, f32) {
             let far = 0.35 + 0.65 * (1.0 - v);
             (vec2((t * 0.021).sin() * 0.016 * far, (t * 0.05 + u * 4.0).sin() * 0.0016), 1.0)
         }
-        Backdrop::RainyCity => (Vec2::ZERO, 0.96 + 0.04 * (t * 0.7 + u * 9.0 + v * 5.0).sin()),
+        Backdrop::RainyCity => (water(0.665, 0.0042), 1.0),
         _ => (Vec2::ZERO, 1.0),
     }
 }
@@ -374,35 +374,50 @@ fn glitter(mesh: &mut Mesh, view: View, t: f32, sun: f32, top: f32, bottom: f32,
     }
 }
 
-/// Drops running down the window, each showing the street upside down as
-/// real ones do: the same picture, sampled the other way up.
-fn running_drops(mesh: &mut Mesh, view: View, t: f32, light: f32) {
-    const SIDES: u32 = 14;
-    for i in 0..scaled(16) {
-        let size = 3.0 + rand(i, 51) * 3.4;
-        // They stick, then let go, then stick again.
-        let run = t * (0.030 + rand(i, 52) * 0.045) + rand(i, 53);
-        let round = run.floor() as u32;
-        let steps = 5.0;
-        let s = run.fract() * steps;
-        let along = (s.floor() + smooth(s.fract() * 2.2 - 1.2)) / steps;
-        let x = rand(i * 97 + round, 54) + (along * 23.0 + rand(i, 55) * TAU).sin() * 0.0016;
-        let at = view.rect.min + vec2(x, along * 1.08 - 0.04) * view.rect.size();
-        let middle = view.uv((at - view.rect.min) / view.rect.size());
+/// Rain falling past, near and far, and the rings it leaves on the river.
+fn rain(mesh: &mut Mesh, view: View, t: f32, shore: f32, light: f32) {
+    let rect = view.rect;
+    let slant = vec2(-0.10, 1.0);
+    for i in 0..scaled(80) {
+        let near = rand(i, 51).powi(2);
+        let length = 16.0 + near * 46.0;
+        let (across, down) = (rect.width() + 160.0, rect.height() + 2.0 * length);
+        let fallen = rand(i, 52) * down + t * (430.0 + near * 620.0);
+        // Another place each time, so no drop is seen to repeat.
+        let round = (fallen / down).floor() as u32;
+        let x = rand(i * 131 + round % 4096, 53) * across;
+        let head = rect.min + vec2(x, 0.0) + slant * (fallen.rem_euclid(down) - length);
+        let tail = head - slant * length;
+        let half = vec2(0.45 + near * 0.55, 0.0);
+        let ink = Color32::from_rgb(0xc4, 0xcf, 0xe2).gamma_multiply((0.10 + near * 0.16) * light);
         let base = mesh.vertices.len() as u32;
-        mesh.vertices.push(egui::epaint::Vertex { pos: at, uv: middle, color: lit(light * 1.35) });
+        mesh.colored_vertex(tail, Color32::TRANSPARENT);
+        mesh.colored_vertex(head + half, ink);
+        mesh.colored_vertex(head - half, ink);
+        mesh.add_triangle(base, base + 1, base + 2);
+    }
+    const SIDES: u32 = 14;
+    for i in 0..scaled(26) {
+        let turn = t * (0.55 + rand(i, 54) * 0.35) + rand(i, 55);
+        let (round, age) = (turn.floor() as u32 % 4096, turn.fract());
+        let deep = rand(i * 71 + round, 56).powf(0.8);
+        let at = view.place(pos2(rand(i * 97 + round, 57), shore + 0.03 + (0.97 - shore) * deep));
+        let size = (3.0 + deep * 17.0) * (0.15 + 0.85 * age);
+        let ink = Color32::from_rgb(0xb4, 0xc0, 0xd6).gamma_multiply((0.16 + deep * 0.16) * (1.0 - age) * light);
+        let base = mesh.vertices.len() as u32;
         for side in 0..SIDES {
             let (sin, cos) = (side as f32 / SIDES as f32 * TAU).sin_cos();
-            let out = vec2(cos * size * 0.86, sin * size * 1.2);
-            mesh.vertices.push(egui::epaint::Vertex {
-                pos: at + out,
-                uv: middle - vec2(cos * 0.10, sin * 0.16),
-                // Dark at the top, light below: how a drop bends the sky.
-                color: lit(light * (0.75 + 0.55 * sin)),
-            });
+            let out = vec2(cos, sin * 0.28);
+            mesh.colored_vertex(at + out * (size - 1.6).max(0.0), Color32::TRANSPARENT);
+            mesh.colored_vertex(at + out * size, ink);
+            mesh.colored_vertex(at + out * (size + 1.2), Color32::TRANSPARENT);
         }
         for side in 0..SIDES {
-            mesh.add_triangle(base, base + 1 + side, base + 1 + (side + 1) % SIDES);
+            let (a, b) = (base + side * 3, base + (side + 1) % SIDES * 3);
+            for k in 0..2 {
+                mesh.add_triangle(a + k, a + k + 1, b + k);
+                mesh.add_triangle(a + k + 1, b + k + 1, b + k);
+            }
         }
     }
 }
@@ -461,7 +476,7 @@ pub(super) fn scene(
     left: f32,
 ) -> (Mesh, Mesh) {
     let view = View::new(rect, lean);
-    let mut picture = grid(backdrop, texture, view, t, plate.light * left);
+    let picture = grid(backdrop, texture, view, t, plate.light * left);
     let mut over = Mesh::default();
     match backdrop {
         Backdrop::Sakura => petals(&mut over, rect, t, 38, 0.85 * left),
@@ -472,7 +487,7 @@ pub(super) fn scene(
         Backdrop::Aurora => twinkles(&mut over, view, t, 22, 0.45, 0.8 * left),
         Backdrop::OceanSunset => glitter(&mut over, view, t, 0.575, 0.605, 0.93, left),
         Backdrop::PalmBeach => glitter(&mut over, view, t, 0.425, 0.66, 0.77, 0.8 * left),
-        Backdrop::RainyCity => running_drops(&mut picture, view, t, plate.light * left),
+        Backdrop::RainyCity => rain(&mut over, view, t, 0.665, left),
         Backdrop::Constellation => constellation(&mut over, view, t, pointer, colours, left),
         _ => {}
     }
