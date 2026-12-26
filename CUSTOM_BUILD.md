@@ -29,9 +29,8 @@ with this build here, not there.
     half the rate behind other windows, and stop while Spotifast is minimized
     or covered.
   - The painted scenes are pictures in `assets/backdrops/`, with light movement
-    drawn over them. `rainy_city.ps1` and
-    `drawn_scenes.ps1` there draw four of them; `scenes.py` made the others in
-    Blender, with `add_sun.ps1` painting the sun into two. The app uses and needs neither.
+    drawn over them. `draw.ps1` there draws all twelve from code alone, with the
+    shapes, light and water in `draw/`. The app itself does not need it.
 - **Music only** (F8): a quiet view with just the playing song. Dialogs, the
   device picker and messages show over it. Esc closes those first, then the
   view.
