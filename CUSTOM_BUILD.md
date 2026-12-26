@@ -72,7 +72,9 @@ Upstream updates would replace this build. Get custom updates from
 
 Close Spotifast before replacing its exe, and do not start an older or official
 build on this build's settings: a version that does not know one of the values
-in `settings.json` resets the whole file. Keep a copy of that file.
+in `settings.json` resets the whole file. Keep a copy of that file. When this
+build cannot read the file, it copies it to `settings.json.bad` beside it
+before it starts from the defaults. It keeps three such copies at most.
 
 ## Updating this repository
 

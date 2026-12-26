@@ -626,6 +626,38 @@ impl Default for Settings {
     }
 }
 
+/// Copies a settings file nothing could be read from to `settings.json.bad`
+/// beside it, before the next save writes the defaults over it. Earlier copies
+/// stay, as `.bad`, `.bad-2` and `.bad-3`; a fourth takes the place of the
+/// third, so the first one, likely the file worth having, is never lost.
+/// A file already kept, by a start that saved nothing, is not kept twice.
+///
+/// Settings load once, before the window opens, and a copy does not wait for
+/// the disk, so this holds up no frame.
+fn keep_unreadable(path: &Path) {
+    let beside = |end: &str| {
+        let mut name = path.as_os_str().to_owned();
+        name.push(end);
+        std::path::PathBuf::from(name)
+    };
+    let [first, second, third] = [".bad", ".bad-2", ".bad-3"].map(beside);
+    if let Ok(bytes) = std::fs::read(path)
+        && [&first, &second, &third]
+            .into_iter()
+            .any(|copy| std::fs::read(copy).is_ok_and(|kept| kept == bytes))
+    {
+        return;
+    }
+    let copy = [first, second]
+        .into_iter()
+        .find(|copy| !copy.exists())
+        .unwrap_or(third);
+    match std::fs::copy(path, &copy) {
+        Ok(_) => log::warn!("kept the unreadable settings as {}", copy.display()),
+        Err(error) => log::warn!("unable to keep the unreadable settings: {error}"),
+    }
+}
+
 fn default_buffer_ms() -> u32 {
     crate::sink::DEFAULT_BUFFER_MS
 }
@@ -720,13 +752,21 @@ impl Settings {
     }
 
     pub fn load(path: &Path) -> Self {
-        match std::fs::read_to_string(path) {
+        let text = match std::fs::read(path) {
+            Ok(bytes) => String::from_utf8(bytes).map_err(|error| error.to_string()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Self::default();
+            }
+            Err(error) => Err(error.to_string()),
+        };
+        match text {
             Ok(text) => {
                 // A file edited in Notepad or Windows PowerShell can start with
                 // a byte order mark, which JSON does not allow.
                 let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
                 let mut settings = serde_json::from_str(text).unwrap_or_else(|error| {
                     log::warn!("settings at {} are unreadable: {error}", path.display());
+                    keep_unreadable(path);
                     Self::default()
                 });
                 settings.migrate_proxy(text);
@@ -734,7 +774,11 @@ impl Settings {
                 settings.proxy_password_legacy = !settings.proxy_password.is_empty();
                 settings
             }
-            Err(_) => Self::default(),
+            Err(error) => {
+                log::warn!("settings at {} are unreadable: {error}", path.display());
+                keep_unreadable(path);
+                Self::default()
+            }
         }
     }
 
@@ -1332,6 +1376,46 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(settings.volume, 12345);
         assert!(!settings.home.made_for_you.visible);
+    }
+
+    /// A file that cannot be read is kept beside the one the defaults will
+    /// replace, whether it is broken JSON or not even UTF-8. A missing file
+    /// leaves nothing to keep, and at most three copies pile up.
+    #[test]
+    fn unreadable_settings_are_kept_before_the_defaults_replace_them() {
+        let dir = std::env::temp_dir().join(format!("spotifast-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let files = || std::fs::read_dir(&dir).unwrap().count();
+        assert_eq!(Settings::load(&path), Settings::default());
+        assert_eq!(files(), 0);
+
+        let load = |bytes: &[u8]| {
+            std::fs::write(&path, bytes).unwrap();
+            assert_eq!(Settings::load(&path), Settings::default());
+            Settings::default().save(&path);
+        };
+        let kept = |name: &str| std::fs::read(dir.join(name)).unwrap();
+        load(br#"{"volume":123,"theme":"a newer one"}"#);
+        assert_eq!(
+            kept("settings.json.bad"),
+            br#"{"volume":123,"theme":"a newer one"}"#
+        );
+        load(b"\xff\xfe{\0");
+        assert_eq!(kept("settings.json.bad-2"), b"\xff\xfe{\0");
+        load(b"\xff\xfe{\0");
+        assert_eq!(files(), 3, "the same file is not kept twice");
+        load(b"three");
+        load(b"four");
+        assert_eq!(kept("settings.json.bad-3"), b"four");
+        assert!(kept("settings.json.bad").starts_with(b"{"));
+        assert_eq!(files(), 4);
+
+        std::fs::write(&path, "{}").unwrap();
+        Settings::load(&path);
+        assert_eq!(files(), 4, "a good file needs no copy");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Earlier versions kept Windows's 1 Hz "hardware default" as MilkDrop's

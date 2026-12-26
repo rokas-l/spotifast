@@ -496,6 +496,10 @@ Settings that exist only in this build, all in `settings.json`:
 | `backdrop_quality` | `medium` | Their detail: `low`, `medium` or `high` |
 | `backdrop_dim` | `0` | How much darker the background is drawn, 0 to 80 percent |
 
+A `settings.json` that cannot be read is copied to `settings.json.bad` beside it
+before the defaults replace it. Later ones become `settings.json.bad-2` and
+`settings.json.bad-3`.
+
 Demo mode also takes `settings-playback`, `settings-equalizer`,
 `settings-appearance` and `settings-backgrounds` in `--demo-show`, each opening
 that part of Settings.
