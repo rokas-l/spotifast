@@ -340,13 +340,60 @@ pub fn covered(ctx: &egui::Context) -> bool {
     answer
 }
 
+/// Two corners on the desktop, in pixels.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug)]
+struct Area {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+/// The window in front, as [`hides`] judges it.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug)]
+struct Front {
+    area: Area,
+    /// It is over our window, not merely the one being typed in.
+    above: bool,
+    /// The desktop itself, which is as large as the screens.
+    desktop: bool,
+    /// An overlay that lets the windows under it show through.
+    see_through: bool,
+}
+
+/// Whether nothing of our window at `mine` can be seen for `front`. `screen`
+/// is given for a maximized window alone: that hangs a few pixels off its
+/// screen, while any other may well show on the next one.
+#[cfg(any(windows, test))]
+fn hides(front: Front, mine: Area, screen: Option<Area>) -> bool {
+    const SLACK: i32 = 12;
+    if !front.above || front.desktop || front.see_through {
+        return false;
+    }
+    let mine = screen.map_or(mine, |screen| Area {
+        left: mine.left.max(screen.left),
+        top: mine.top.max(screen.top),
+        right: mine.right.min(screen.right),
+        bottom: mine.bottom.min(screen.bottom),
+    });
+    let theirs = front.area;
+    theirs.left - SLACK <= mine.left
+        && theirs.top - SLACK <= mine.top
+        && theirs.right + SLACK >= mine.right
+        && theirs.bottom + SLACK >= mine.bottom
+}
+
 #[cfg(target_os = "windows")]
 fn window_covered() -> bool {
     use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
     use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+        EnumWindows, GW_HWNDPREV, GWL_EXSTYLE, GetClassNameW, GetForegroundWindow, GetLayeredWindowAttributes,
+        GetShellWindow, GetWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+        IsZoomed, LWA_ALPHA, LWA_COLORKEY, WS_EX_LAYERED, WS_EX_TRANSPARENT,
     };
     struct Ours {
         pid: u32,
@@ -370,6 +417,38 @@ fn window_covered() -> bool {
         }
         1
     }
+    /// Whether `front` is somewhere over `ours`. The order can change during
+    /// the walk, so it is not followed for ever.
+    unsafe fn above(front: HWND, ours: HWND) -> bool {
+        let mut window = ours;
+        for _ in 0..2000 {
+            window = unsafe { GetWindow(window, GW_HWNDPREV) };
+            if window.is_null() {
+                return false;
+            }
+            if window == front {
+                return true;
+            }
+        }
+        false
+    }
+    unsafe fn desktop(window: HWND) -> bool {
+        let mut name = [0u16; 16];
+        let length = unsafe { GetClassNameW(window, name.as_mut_ptr(), name.len() as i32) };
+        let name = String::from_utf16_lossy(&name[..length.max(0) as usize]);
+        window == unsafe { GetShellWindow() } || matches!(name.as_str(), "WorkerW" | "Progman")
+    }
+    unsafe fn see_through(window: HWND) -> bool {
+        let style = unsafe { GetWindowLongW(window, GWL_EXSTYLE) } as u32;
+        if style & WS_EX_LAYERED == 0 {
+            return false;
+        }
+        let (mut alpha, mut how) = (0, 0);
+        // The call fails for a window that draws its own transparency.
+        let known = unsafe { GetLayeredWindowAttributes(window, std::ptr::null_mut(), &mut alpha, &mut how) } != 0;
+        style & WS_EX_TRANSPARENT != 0 || !known || how & LWA_COLORKEY != 0 || (how & LWA_ALPHA != 0 && alpha < 255)
+    }
+    let area = |rect: RECT| Area { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
     // SAFETY: plain Win32 queries on window handles; every out-pointer is a
     // live local.
     unsafe {
@@ -389,30 +468,55 @@ fn window_covered() -> bool {
             return false;
         }
         let (mut mine, mut theirs): (RECT, RECT) = (std::mem::zeroed(), std::mem::zeroed());
-        GetWindowRect(ours.window, &mut mine);
-        GetWindowRect(front, &mut theirs);
-        // A maximized window hangs a few pixels off its screen; only the part
-        // on the screen can be seen.
+        if GetWindowRect(ours.window, &mut mine) == 0 || GetWindowRect(front, &mut theirs) == 0 {
+            return false;
+        }
         let mut info: MONITORINFO = std::mem::zeroed();
         info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-        if GetMonitorInfoW(MonitorFromWindow(ours.window, MONITOR_DEFAULTTONEAREST), &mut info) != 0 {
-            let screen = info.rcMonitor;
-            mine.left = mine.left.max(screen.left);
-            mine.top = mine.top.max(screen.top);
-            mine.right = mine.right.min(screen.right);
-            mine.bottom = mine.bottom.min(screen.bottom);
-        }
-        const SLACK: i32 = 12;
-        theirs.left - SLACK <= mine.left
-            && theirs.top - SLACK <= mine.top
-            && theirs.right + SLACK >= mine.right
-            && theirs.bottom + SLACK >= mine.bottom
+        let screen = (IsZoomed(ours.window) != 0
+            && GetMonitorInfoW(MonitorFromWindow(ours.window, MONITOR_DEFAULTTONEAREST), &mut info) != 0)
+            .then(|| area(info.rcMonitor));
+        let front = Front {
+            area: area(theirs),
+            above: above(front, ours.window),
+            desktop: desktop(front),
+            see_through: see_through(front),
+        };
+        hides(front, area(mine), screen)
     }
 }
 
 #[cfg(not(target_os = "windows"))]
 fn window_covered() -> bool {
     false
+}
+
+#[cfg(test)]
+mod covered_tests {
+    use super::{Area, Front, hides};
+
+    fn at(left: i32, top: i32, right: i32, bottom: i32) -> Area {
+        Area { left, top, right, bottom }
+    }
+
+    #[test]
+    fn only_an_opaque_window_over_all_of_ours_hides_it() {
+        let screen = at(0, 0, 1920, 1080);
+        let game = Front { area: screen, above: true, desktop: false, see_through: false };
+        let small = at(200, 100, 1200, 800);
+        assert!(hides(game, small, None));
+        assert!(!hides(Front { above: false, ..game }, small, None), "ours is on top of it");
+        assert!(!hides(Front { desktop: true, ..game }, small, None), "the desktop is behind everything");
+        assert!(!hides(Front { see_through: true, ..game }, small, None), "an overlay hides nothing");
+        assert!(!hides(Front { area: at(300, 100, 1200, 800), ..game }, small, None));
+
+        // A maximized window hangs off its screen by its borders.
+        let maximized = at(-20, -20, 1940, 1060);
+        assert!(hides(game, maximized, Some(screen)));
+        // One across two screens still shows on the other.
+        assert!(!hides(game, at(1500, 100, 2500, 800), None));
+        assert!(!hides(game, at(-1000, 100, 1000, 800), None));
+    }
 }
 
 // --- the canvas ------------------------------------------------------------
