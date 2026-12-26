@@ -541,9 +541,14 @@ impl LikedSongs {
             .find(|item| item.track.uri == uri)
             .map(|item| (item.clone(), true))
             .or_else(|| {
-                self.changes
-                    .get(&uri)
-                    .map(|change| (change.item.clone(), change.server_origin))
+                let change = self.changes.get(&uri)?;
+                if saved && !change.saved {
+                    // Liked again: Spotify dates it anew.
+                    let mut item = change.item.clone();
+                    item.added_at = Some(self.next_stamp().to_string());
+                    return Some((item, false));
+                }
+                Some((change.item.clone(), change.server_origin))
             })
             .unwrap_or_else(|| {
                 (
@@ -1011,6 +1016,30 @@ mod tests {
         for (at, n) in (500..800).enumerate() {
             assert_eq!(view.items[at].track.uri, item(n).track.uri, "row {at}");
         }
+    }
+
+    /// Spotify dates a song from when it was last liked, so one liked again
+    /// is the newest, not where its first like put it.
+    #[test]
+    fn a_song_liked_again_is_the_newest_like() {
+        let mut songs = loaded(10, 10);
+        let (first, second) = (item(500).track, item(501).track);
+        songs.change(first.uri.clone(), true, first.clone());
+        songs.change(second.uri.clone(), true, second.clone());
+        let mut view = PagedList::default();
+        songs.sync_view(&mut view);
+        assert_eq!(view.items[0].track.uri, second.uri);
+
+        // Saying it is liked once more is no new like.
+        songs.change(first.uri.clone(), true, first.clone());
+        songs.sync_view(&mut view);
+        assert_eq!(view.items[0].track.uri, second.uri);
+
+        songs.change(first.uri.clone(), false, first.clone());
+        songs.change(first.uri.clone(), true, first.clone());
+        songs.sync_view(&mut view);
+        assert_eq!(view.items[0].track.uri, first.uri);
+        assert_eq!(view.items[1].track.uri, second.uri);
     }
 
     #[test]
