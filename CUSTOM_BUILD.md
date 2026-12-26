@@ -107,7 +107,9 @@ Each time the project changes:
 To publish a Windows download, write `packaging/custom-release-notes/VERSION.md`,
 commit it without `[skip ci]` in the message, put another commit with it on
 top, push, and then push a tag for the first: `custom-VERSION`, with the version
-in `Cargo.toml`. `custom-release.yml` builds and publishes the ZIP.
+in `Cargo.toml`. `custom-release.yml` builds the ZIP in one job and publishes it
+in another. Only the second may write to the repository, and it runs no code of
+the project.
 
 To take in a newer upstream release, for example 0.20.0 on top of 0.19.0:
 

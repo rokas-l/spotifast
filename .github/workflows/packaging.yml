@@ -51,6 +51,7 @@ permissions:
 
 jobs:
   packaging:
+    if: github.repository == 'crmne/spotifast'
     permissions:
       contents: write
     # Publishes the hosted repositories (apt, dnf and pacman in
