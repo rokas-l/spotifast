@@ -420,7 +420,7 @@ fn clock(ctx: &egui::Context, to: Option<(f64, u32)>) -> f32 {
     // It starts well in, so that no scene opens on its first moment.
     let (last, own) = ctx.data(|data| data.get_temp::<(f64, f64)>(id)).unwrap_or((f64::MAX, 100.0));
     let Some((now, speed)) = to else { return own as f32 };
-    let own = own + (now - last).clamp(0.0, 1.0) * f64::from(speed.min(200)) / 100.0;
+    let own = own + (now - last).clamp(0.0, 0.25) * f64::from(speed.min(200)) / 100.0;
     ctx.data_mut(|data| data.insert_temp(id, (now, own)));
     own as f32
 }
@@ -705,6 +705,13 @@ fn draw(
     [mesh, over, Mesh::default()]
 }
 
+/// Where a still is kept. Settings can show one background many times over at
+/// once, by where its colour comes from and with the Dynamic theme or without
+/// it: each has its own place, or they would push each other out every frame.
+fn preview_id(backdrop: Backdrop, from: GradientFrom, whole: bool, full: Rect) -> egui::Id {
+    egui::Id::unique(("backdrop-preview", backdrop.name(), from.name(), whole, full.height() as u32))
+}
+
 /// A still of a backdrop for the picker in Settings, drawn as the whole
 /// window would be and shrunk into `rect`. Worked out once, then kept.
 pub fn preview(ui: &egui::Ui, rect: Rect, backdrop: Backdrop, from: GradientFrom, colours: Colours) {
@@ -735,7 +742,7 @@ pub fn preview(ui: &egui::Ui, rect: Rect, backdrop: Backdrop, from: GradientFrom
         texture: plates::plate(backdrop).and_then(|plate| plates::thumb(ui.ctx(), plate)),
         tick: 0,
     };
-    let id = egui::Id::unique(("backdrop-preview", backdrop.name()));
+    let id = preview_id(backdrop, from, colours.whole, full);
     let held = ui.data(|data| data.get_temp::<Kept>(id));
     let still = match held {
         Some(kept) if kept.of == picture => kept,
@@ -1228,6 +1235,19 @@ mod tests {
                         let much = contrast(channels(vertex.color), words);
                         assert!(much >= 4.5, "{main:06x} on {window:06x}: {much}");
                     }
+                    // Every corner is clearly brighter than the middle, and
+                    // the middle is no black.
+                    if luminance(words) > 0.3 {
+                        let near = |at: Pos2| {
+                            let nearest = mesh.vertices.iter().min_by(|a, b| a.pos.distance(at).total_cmp(&b.pos.distance(at)));
+                            luminance(channels(nearest.unwrap().color))
+                        };
+                        let middle = near(rect.center());
+                        assert!(middle > 0.012, "{main:06x} {middle}");
+                        for corner in [rect.left_top(), rect.right_top(), rect.left_bottom(), rect.right_bottom()] {
+                            assert!(near(corner) > middle * 1.35, "{main:06x} {from:?} {} {middle}", near(corner));
+                        }
+                    }
                 }
             }
         }
@@ -1294,6 +1314,34 @@ mod tests {
         assert!(!std::sync::Arc::ptr_eq(&first, &shown(10.21, 0)), "the next step moves");
         let bright = shown(10.22, 0);
         assert!(!std::sync::Arc::ptr_eq(&bright, &shown(10.23, 40)), "dimming shows at once");
+    }
+
+    /// The Appearance page shows every cover gradient at once, and none is
+    /// worked out again while it is open.
+    #[test]
+    fn each_still_has_its_own_place() {
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(160.0, 90.0));
+        let cards: Vec<(GradientFrom, bool)> =
+            GradientFrom::ALL.into_iter().map(|from| (from, false)).chain([(GradientFrom::TopRight, true)]).collect();
+        let shown = || {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                for (from, whole) in &cards {
+                    preview(ui, rect, Backdrop::Gradient, *from, Colours { whole: *whole, ..colours() });
+                }
+            });
+            output.textures_delta.clear();
+            let full = Rect::from_min_size(Pos2::ZERO, vec2(1120.0, 630.0));
+            cards
+                .iter()
+                .map(|(from, whole)| {
+                    let id = preview_id(Backdrop::Gradient, *from, *whole, full);
+                    ctx.data(|data| data.get_temp::<Kept>(id)).expect("a kept still").meshes[0].clone()
+                })
+                .collect::<Vec<_>>()
+        };
+        let (first, again) = (shown(), shown());
+        assert!(first.iter().zip(&again).all(|(a, b)| std::sync::Arc::ptr_eq(a, b)));
     }
 
     /// At no speed it stands still, asks for no frames of its own and keeps

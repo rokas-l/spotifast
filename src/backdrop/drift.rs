@@ -8,7 +8,7 @@
 use super::motion::{View, gleam, soft, streak, wind};
 use super::plates::Star;
 use super::{Colours, additive, rand, rgb, smooth};
-use egui::{Color32, Mesh, Pos2, Rect, Vec2, pos2, vec2};
+use egui::{Color32, Mesh, Pos2, Vec2, pos2, vec2};
 use std::f32::consts::TAU;
 
 /// The mouse as the scenes see it: it glides after the real one, and fades
@@ -287,9 +287,9 @@ pub(super) fn constellation(
             {
                 continue;
             }
-            let along = (b - *a) / length;
+            let along = (*b - *a) / length;
             let ink = line.gamma_multiply(0.62 * here * there * (1.0 - length / 230.0).sqrt() * light);
-            streak(mesh, *a + along * 6.0, b - along * 6.0, 1.3, [ink, ink]);
+            streak(mesh, *a + along * 6.0, *b - along * 6.0, 1.3, [ink, ink]);
         }
         let shine = here * (0.75 + 0.25 * twinkle(i as u32, t)) * light;
         gleam(mesh, *a, 7.0 + 5.0 * star.bright, star.tint, 0.55 * shine);
@@ -388,6 +388,7 @@ pub(super) fn made_up_stars(floor: f32) -> Vec<Star> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::Rect;
 
     fn view() -> View {
         View::new(Rect::from_min_size(Pos2::ZERO, vec2(1400.0, 850.0)), Vec2::ZERO)
