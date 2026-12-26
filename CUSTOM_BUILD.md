@@ -115,3 +115,44 @@ git diff --binary v0.19.0 v0.20.0 | git apply -3
 
 Fix what clashes, run all the tests, and commit it as one change. The version
 this build was last based on is in `Cargo.toml`.
+
+## Following upstream on its own
+
+Once a day, `.github/workflows/follow-upstream.yml` looks for a new stable
+release of Spotifast. Alphas, betas and release candidates are ignored. When
+there is one, it takes the changes between the version in `Cargo.toml` and the
+new one, puts them under this build's own, and runs all tests on Windows.
+
+- **Everything passed:** it opens a pull request with what is new. Merging it
+  is your decision. Squash it, and keep `[skip ci]` in the message. Closing it
+  skips that version.
+- **Something clashes or a test fails:** it opens one issue that names the
+  files or the tests. It says nothing more until this repository or upstream
+  changes.
+
+It never changes `main`, publishes a download or installs anything. After
+merging, publish a download as described above, and install it when you like.
+
+Upstream's changes to `.github/` are never taken in. They decide what may write
+to this repository. The note lists them, so you can look at them yourself.
+
+The tests cannot check everything. Try these before you rely on a new version:
+
+- how the equalizer sounds, with Soloist and without
+- how the backgrounds look and move
+- signing in and playing music, since Spotify can change its side at any time
+
+To allow the pull requests, turn on **Settings → Actions → General → Allow
+GitHub Actions to create and approve pull requests** in this repository. With
+it off, you get an issue with a link that opens the pull request. GitHub stops
+the daily run after 60 days without activity in the repository. The Actions
+tab says so and turns it on again. **Run workflow** there tries at once.
+
+The script also runs here. In a clean checkout, `take` changes the files and
+leaves the rest to you:
+
+```sh
+bash .github/scripts/follow-upstream.sh find
+bash .github/scripts/follow-upstream.sh take
+bash .github/scripts/test-follow-upstream.sh
+```

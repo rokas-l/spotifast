@@ -1,0 +1,151 @@
+# Looks once a day for a new stable release of crmne/spotifast, puts its
+# changes under this build's own, runs the tests, and offers the result as a
+# pull request. When something clashes or fails, it writes one issue instead.
+# It never changes main, publishes or installs anything.
+#
+# The logic, and the reasons for its limits, are in
+# .github/scripts/follow-upstream.sh. The three jobs keep upstream's new code
+# away from anything that can write here:
+#   take   reads both repositories and makes a patch; runs no upstream code
+#   test   compiles and runs upstream's code; may only read, holds no secrets
+#   write  runs no upstream code; checks the patch is the one `take` made
+name: Follow upstream
+
+on:
+  schedule:
+    - cron: "37 9 * * *"
+  # By hand, it also tries a version again that was already described or closed.
+  workflow_dispatch:
+
+permissions: {}
+
+# Two runs never overlap, and a running one is not cut off.
+concurrency:
+  group: follow-upstream
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  take:
+    if: github.repository == 'rokas-l/spotifast' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      new: ${{ steps.take.outputs.new }}
+      base: ${{ steps.take.outputs.base }}
+      commit: ${{ steps.take.outputs.commit }}
+      tree: ${{ steps.take.outputs.tree }}
+      patch: ${{ steps.take.outputs.patch }}
+      status: ${{ steps.take.outputs.status }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Is there a new stable release?
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: bash .github/scripts/follow-upstream.sh find
+      - name: The script does what it says
+        if: steps.find.outputs.new != ''
+        run: bash .github/scripts/test-follow-upstream.sh
+      - name: Take its changes in
+        id: take
+        if: steps.find.outputs.new != ''
+        env:
+          NEW: ${{ steps.find.outputs.new }}
+        run: bash .github/scripts/follow-upstream.sh take "$NEW"
+      - uses: actions/upload-artifact@v7
+        if: steps.find.outputs.new != ''
+        with:
+          name: update
+          path: ${{ runner.temp }}/follow-upstream
+          if-no-files-found: error
+
+  # No cache here or in any other workflow: a cache written by this job could
+  # reach a build that is published.
+  test:
+    needs: take
+    if: needs.take.outputs.status == 'clean'
+    runs-on: windows-latest
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    outputs:
+      verdict: ${{ steps.tests.outputs.verdict }}
+      passed: ${{ steps.tests.outputs.passed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.take.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: update
+          path: ${{ runner.temp }}/follow-upstream
+      - name: Put the update in place
+        env:
+          BASE: ${{ needs.take.outputs.base }}
+          NEW: ${{ needs.take.outputs.new }}
+          COMMIT: ${{ needs.take.outputs.commit }}
+          TREE: ${{ needs.take.outputs.tree }}
+          PATCH: ${{ needs.take.outputs.patch }}
+        run: bash .github/scripts/follow-upstream.sh apply
+      - name: Run all tests
+        id: tests
+        run: bash .github/scripts/follow-upstream.sh tests
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: results
+          path: ${{ runner.temp }}/follow-upstream/failures.txt
+          if-no-files-found: ignore
+
+  write:
+    needs: [take, test]
+    if: ${{ !cancelled() && needs.take.result == 'success' && needs.take.outputs.new != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      # This build's own commit, from before the update. Its script is run,
+      # never one from the patch.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.take.outputs.commit }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: update
+          path: ${{ runner.temp }}/follow-upstream
+      - uses: actions/download-artifact@v8
+        if: needs.test.result != 'skipped'
+        continue-on-error: true
+        with:
+          name: results
+          path: ${{ runner.temp }}/follow-upstream-results
+      - name: Offer it, or say what is wrong
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE: ${{ needs.take.outputs.base }}
+          NEW: ${{ needs.take.outputs.new }}
+          COMMIT: ${{ needs.take.outputs.commit }}
+          TREE: ${{ needs.take.outputs.tree }}
+          PATCH: ${{ needs.take.outputs.patch }}
+          STATUS: ${{ needs.take.outputs.status }}
+          VERDICT: ${{ needs.test.result == 'success' && needs.test.outputs.verdict || '' }}
+          PASSED: ${{ needs.test.outputs.passed }}
+          RESULTS: ${{ runner.temp }}/follow-upstream-results
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: bash .github/scripts/follow-upstream.sh publish
