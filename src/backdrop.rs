@@ -183,6 +183,9 @@ pub struct Colours {
     pub second: Color32,
     /// The playing cover's edge colours, clockwise from its top left.
     pub edges: Option<[Color32; 16]>,
+    /// The Dynamic theme is on: the gradient colours the whole window, not
+    /// just the side it comes from.
+    pub whole: bool,
 }
 
 /// The colour the top of each page fades from over a live backdrop, taken
@@ -525,6 +528,7 @@ pub fn preview(ui: &egui::Ui, rect: Rect, backdrop: Backdrop, from: GradientFrom
             main: Color32::WHITE,
             second: Color32::WHITE,
             edges: None,
+            whole: false,
         },
     };
     let full = Rect::from_min_size(Pos2::ZERO, vec2(1120.0, 1120.0 * rect.height() / rect.width()));
@@ -659,7 +663,33 @@ fn flush(painter: &Canvas, mesh: &mut Mesh) {
 
 // --- the backdrops ---------------------------------------------------------
 
+/// The cover gradient under the Dynamic theme: the cover's colour over the
+/// whole window, every corner brighter than the middle, and the side chosen
+/// the brightest.
+fn whole_gradient(mesh: &mut Mesh, rect: Rect, from: GradientFrom, colours: Colours) {
+    fill(mesh, rect, colours.window.lerp_to_gamma(colours.main, 0.42));
+    let reach = rect.size().length();
+    use GradientFrom::{Bottom, BottomLeft, BottomRight, Top, TopLeft, TopRight};
+    // The brightest last, over the others.
+    let mut corners = [
+        (rect.left_top(), colours.main, matches!(from, TopLeft | Top)),
+        (rect.right_top(), colours.second, matches!(from, TopRight | Top)),
+        (rect.right_bottom(), colours.main, matches!(from, BottomRight | Bottom)),
+        (rect.left_bottom(), colours.second, matches!(from, BottomLeft | Bottom)),
+    ];
+    corners.sort_by_key(|(_, _, chosen)| *chosen);
+    for (at, colour, chosen) in corners {
+        let (size, strength) = if chosen { (0.62, 1.0) } else { (0.46, 0.85) };
+        let bright = colour.lerp_to_gamma(Color32::WHITE, if chosen { 0.08 } else { 0.0 });
+        glow(mesh, at, Vec2::splat(reach * size), bright.gamma_multiply(strength));
+    }
+}
+
 fn gradient(mesh: &mut Mesh, rect: Rect, from: GradientFrom, colours: Colours) {
+    if colours.whole {
+        whole_gradient(mesh, rect, from, colours);
+        return;
+    }
     fill(mesh, rect, colours.window);
     let (w, h) = (rect.width(), rect.height());
     let reach = rect.size().length();
@@ -829,6 +859,7 @@ mod tests {
             main: rgb(0x6a1b2b),
             second: rgb(0x1b2b6a),
             edges: Some([rgb(0xc03030); 16]),
+            whole: false,
         }
     }
 

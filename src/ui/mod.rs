@@ -1150,6 +1150,7 @@ pub(crate) fn backdrop_colours(app: &mut App, ctx: &egui::Context) -> crate::bac
         main: ease("main", main),
         second: ease("second", second),
         edges,
+        whole: app.settings.art_theme,
     }
 }
 

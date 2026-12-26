@@ -8035,26 +8035,16 @@ mod tests {
             view_frame(&ctx, &mut app, vec![], App::frame_ui);
         }
         let painted = view_frame(&ctx, &mut app, vec![], App::frame_ui);
-        let picker = sidebar_text(&painted, "Follow system").center();
-        view_frame(
-            &ctx,
-            &mut app,
-            pointer_click(picker, egui::PointerButton::Primary),
-            App::frame_ui,
+        let card = |name: &str| sidebar_text(&painted, name).center();
+        // The built-in themes, Dynamic and then the files, by name without
+        // `.json`, in reading order.
+        let order = ["Follow system", "Light", "Dark", "Dynamic", "local"].map(card);
+        assert!(
+            order
+                .windows(2)
+                .all(|pair| (pair[0].y, pair[0].x) < (pair[1].y, pair[1].x)),
+            "{order:?}"
         );
-        let painted = view_frame(&ctx, &mut app, vec![], App::frame_ui);
-        let menu_y = |name: &str| {
-            painted
-                .iter()
-                .filter(|(text, rect)| text == name && rect.center().y > picker.y)
-                .map(|(_, rect)| rect.center().y)
-                .next()
-                .expect("theme menu entry")
-        };
-        assert!(menu_y("Follow system") < menu_y("Light"));
-        assert!(menu_y("Light") < menu_y("Dark"));
-        // Listed by name, without `.json`.
-        assert!(menu_y("Dark") < menu_y("local"));
         let custom = sidebar_text(&painted, "local").center();
         view_frame(
             &ctx,
@@ -8070,14 +8060,23 @@ mod tests {
         );
         assert_eq!(ctx.theme(), egui::Theme::Light);
         let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let id = accessible_node(&tree, "Theme", egui::accesskit::Role::ComboBox);
-        let node = &tree
-            .nodes
-            .iter()
-            .find(|(node_id, _)| *node_id == id)
-            .unwrap()
-            .1;
-        assert_eq!(node.value(), Some("local"), "read out as shown");
+        for (name, picked) in [("local", true), ("Dark", false), ("Dynamic", false)] {
+            let id = accessible_node(&tree, name, egui::accesskit::Role::RadioButton);
+            let (_, node) = tree
+                .nodes
+                .iter()
+                .find(|(node_id, _)| *node_id == id)
+                .unwrap();
+            assert_eq!(
+                node.toggled(),
+                Some(if picked {
+                    egui::accesskit::Toggled::True
+                } else {
+                    egui::accesskit::Toggled::False
+                }),
+                "{name}"
+            );
+        }
         app.backend.shutdown();
     }
 

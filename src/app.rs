@@ -6708,8 +6708,26 @@ impl App {
 
     /// Custom build: a background stands in for the theme. The two are one
     /// choice: the theme is kept, unused, until the background is turned off.
+    /// The cover gradient is the exception: it is the Dynamic theme's own
+    /// colours, so with Dynamic on it is part of that theme.
     pub fn background_on(&self) -> bool {
-        self.settings.backdrop != crate::backdrop::Backdrop::Plain
+        use crate::backdrop::Backdrop;
+        match self.settings.backdrop {
+            Backdrop::Plain => false,
+            Backdrop::Gradient => !self.settings.art_theme,
+            _ => true,
+        }
+    }
+
+    /// The Dynamic theme's colours for the playing song, on or not.
+    pub fn dynamic_palette(&mut self) -> Palette {
+        let art = self
+            .now_playing_art_url()
+            .and_then(|url| self.art_theme_for(&url))
+            .or(self.last_art_theme);
+        art.map_or_else(Palette::dark, |art| {
+            crate::art_theme::palette(&Palette::dark(), &art, self.settings.art_vibrance)
+        })
     }
 
     fn theme_preference(&self) -> egui::ThemePreference {
@@ -17072,7 +17090,9 @@ impl App {
                 ctx.request_repaint();
             }
             Action::SetDynamicTheme => {
-                self.settings.backdrop = crate::backdrop::Backdrop::Plain;
+                if self.settings.backdrop != crate::backdrop::Backdrop::Gradient {
+                    self.settings.backdrop = crate::backdrop::Backdrop::Plain;
+                }
                 self.settings.art_theme = true;
                 self.settings.theme = ThemeChoice::Dark;
                 self.settings.custom_theme = None;
@@ -34689,6 +34709,44 @@ mod tests {
                 assert!(app.art_fade.is_some(), "Dynamic follows the cover again");
             }
         }
+    }
+
+    /// The cover gradient is the one background that works with Dynamic, and
+    /// only with Dynamic: any other theme still turns it off.
+    #[test]
+    fn the_cover_gradient_joins_the_dynamic_theme() {
+        use crate::backdrop::Backdrop;
+        let mut app = test_app("dynamic-gradient");
+        app.backend.shutdown();
+        let ctx = egui::Context::default();
+        let red = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            32, 32, image::Rgb([235, 20, 15]),
+        ));
+        let art = crate::art_theme::extract(&red);
+        app.last_art_theme = Some(art);
+        let dynamic = crate::art_theme::palette(&Palette::dark(), &art, 1.0);
+
+        app.apply(Action::SetDynamicTheme, &ctx);
+        app.settings.backdrop = Backdrop::Gradient;
+        app.apply(Action::SettingsChanged, &ctx);
+        app.apply_theme(&ctx);
+        assert!(!app.background_on());
+        assert_eq!(app.art_fade.unwrap().1, dynamic, "Dynamic keeps colouring the app");
+
+        app.settings.backdrop = Backdrop::Sakura;
+        assert!(app.background_on(), "a scene still pauses Dynamic");
+        app.apply(Action::SetDynamicTheme, &ctx);
+        assert_eq!(app.settings.backdrop, Backdrop::Plain);
+
+        // Picked first, the gradient stays when Dynamic is turned on.
+        app.apply(Action::SetTheme(ThemeChoice::Light), &ctx);
+        app.settings.backdrop = Backdrop::Gradient;
+        assert!(app.background_on(), "without Dynamic it stands in for the theme");
+        app.apply(Action::SetDynamicTheme, &ctx);
+        assert_eq!(app.settings.backdrop, Backdrop::Gradient);
+        assert!(!app.background_on());
+        app.apply(Action::SetTheme(ThemeChoice::Dark), &ctx);
+        assert_eq!(app.settings.backdrop, Backdrop::Plain);
     }
 
     /// Every theme file in a folder, against every background. It reads real

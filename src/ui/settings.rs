@@ -519,37 +519,95 @@ fn equalizer_status(app: &App, processing: bool) -> &'static str {
     }
 }
 
+const CARD_GAP: f32 = 12.0;
+
+/// How many picture cards fit side by side here, and one picture's size.
+fn card_layout(ui: &egui::Ui) -> (usize, egui::Vec2) {
+    let columns = ((ui.available_width() + CARD_GAP) / (150.0 + CARD_GAP)).floor().max(1.0);
+    let width = ((ui.available_width() - CARD_GAP * (columns - 1.0)) / columns).floor().max(1.0);
+    (columns as usize, vec2(width, (width * 0.58).round()))
+}
+
+/// One picture over its name and a word about it, outlined when `selected`.
+/// Returns whether it was picked.
+fn picture_card(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    picture: egui::Vec2,
+    name: &str,
+    kind: &str,
+    selected: bool,
+    paint: impl FnOnce(&mut egui::Ui, egui::Rect),
+) -> bool {
+    let (rect, response) =
+        ui.allocate_exact_size(picture + vec2(0.0, 40.0), egui::Sense::click());
+    response.widget_info(|| {
+        let mut info =
+            egui::WidgetInfo::labeled(egui::Role::RadioButton, ui.is_enabled(), name);
+        info.selected = Some(selected);
+        info
+    });
+    if ui.is_rect_visible(rect) {
+        let card = egui::Rect::from_min_size(rect.min, picture);
+        paint(ui, card);
+        let lit = response.hovered() || response.has_focus();
+        let (line, colour) = if selected {
+            (2.5, palette.accent)
+        } else if lit {
+            (1.5, palette.text)
+        } else {
+            (1.0, palette.outline)
+        };
+        ui.painter().rect_stroke(
+            card,
+            CornerRadius::ZERO,
+            Stroke::new(line, colour),
+            egui::StrokeKind::Outside,
+        );
+        // A theme file can have any name, so a long one stops at its card.
+        let words = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+        words.text(
+            card.left_bottom() + vec2(0.0, 6.0),
+            egui::Align2::LEFT_TOP,
+            name,
+            theme::medium(13.0),
+            if selected { palette.accent } else { palette.text },
+        );
+        words.text(
+            card.left_bottom() + vec2(0.0, 23.0),
+            egui::Align2::LEFT_TOP,
+            kind,
+            theme::regular(11.0),
+            palette.secondary,
+        );
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !selected
+}
+
 /// A card for each background: a small still of it over its name. Returns
 /// the one clicked.
 fn backdrop_picker(app: &mut App, ui: &mut egui::Ui) -> Option<crate::backdrop::Backdrop> {
     use crate::backdrop::Backdrop;
-    const GAP: f32 = 12.0;
     let palette = app.palette;
     let colours = super::backdrop_colours(app, ui.ctx());
     let cover = app.now_playing().and_then(|now| now.art_small.or(now.art_url));
-    let columns = ((ui.available_width() + GAP) / (150.0 + GAP)).floor().max(1.0);
-    let width = ((ui.available_width() - GAP * (columns - 1.0)) / columns).floor();
-    let picture = vec2(width, (width * 0.58).round());
+    let (columns, picture) = card_layout(ui);
     let mut picked = None;
-    for row in Backdrop::ALL.chunks(columns as usize) {
+    for row in Backdrop::ALL.chunks(columns) {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = GAP;
-            for backdrop in row {
-                let backdrop = *backdrop;
+            ui.spacing_mut().item_spacing.x = CARD_GAP;
+            for backdrop in row.iter().copied() {
+                let kind = if backdrop == Backdrop::Gradient {
+                    "Works with Dynamic"
+                } else if backdrop.interactive() {
+                    "Follows your mouse"
+                } else if backdrop.animated() {
+                    "Moving"
+                } else {
+                    "Still"
+                };
                 let selected = app.settings.backdrop == backdrop;
-                let (rect, response) =
-                    ui.allocate_exact_size(picture + vec2(0.0, 40.0), egui::Sense::click());
-                response.widget_info(|| {
-                    let mut info = egui::WidgetInfo::labeled(
-                        egui::Role::RadioButton,
-                        ui.is_enabled(),
-                        backdrop.name(),
-                    );
-                    info.selected = Some(selected);
-                    info
-                });
-                if ui.is_rect_visible(rect) {
-                    let card = egui::Rect::from_min_size(rect.min, picture);
+                if picture_card(ui, &palette, picture, backdrop.name(), kind, selected, |ui, card| {
                     crate::backdrop::preview(ui, card, backdrop, app.settings.gradient_from, colours);
                     if backdrop == Backdrop::AlbumCover {
                         widgets::paint_cover(
@@ -562,43 +620,7 @@ fn backdrop_picker(app: &mut App, ui: &mut egui::Ui) -> Option<crate::backdrop::
                             Some(app.backend.art()),
                         );
                     }
-                    let lit = response.hovered() || response.has_focus();
-                    let (line, colour) = if selected {
-                        (2.5, palette.accent)
-                    } else if lit {
-                        (1.5, palette.text)
-                    } else {
-                        (1.0, palette.outline)
-                    };
-                    ui.painter().rect_stroke(
-                        card,
-                        CornerRadius::ZERO,
-                        Stroke::new(line, colour),
-                        egui::StrokeKind::Outside,
-                    );
-                    ui.painter().text(
-                        card.left_bottom() + vec2(0.0, 6.0),
-                        egui::Align2::LEFT_TOP,
-                        backdrop.name(),
-                        theme::medium(13.0),
-                        if selected { palette.accent } else { palette.text },
-                    );
-                    let kind = if backdrop.interactive() {
-                        "Follows your mouse"
-                    } else if backdrop.animated() {
-                        "Moving"
-                    } else {
-                        "Still"
-                    };
-                    ui.painter().text(
-                        card.left_bottom() + vec2(0.0, 23.0),
-                        egui::Align2::LEFT_TOP,
-                        kind,
-                        theme::regular(11.0),
-                        palette.secondary,
-                    );
-                }
-                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !selected {
+                }) {
                     picked = Some(backdrop);
                 }
             }
@@ -606,6 +628,138 @@ fn backdrop_picker(app: &mut App, ui: &mut egui::Ui) -> Option<crate::backdrop::
         ui.add_space(6.0);
     }
     picked
+}
+
+/// The app in miniature, in a theme's colours: sidebar, page and player bar.
+fn theme_preview(painter: &egui::Painter, card: egui::Rect, palette: &Palette) {
+    let (w, h) = (card.width(), card.height());
+    let area = |x: f32, y: f32, width: f32, height: f32| {
+        egui::Rect::from_min_size(
+            card.min + vec2(w * x, h * y),
+            vec2(w * width, h * height),
+        )
+    };
+    let block = |rect: egui::Rect, colour| {
+        painter.rect_filled(rect, CornerRadius::same(2), colour);
+    };
+    painter.rect_filled(card, CornerRadius::ZERO, palette.window);
+    painter.rect_filled(area(0.0, 0.0, 0.26, 0.82), CornerRadius::ZERO, palette.panel);
+    painter.rect_filled(area(0.0, 0.82, 1.0, 0.18), CornerRadius::ZERO, palette.panel);
+    for row in 0..4 {
+        let y = 0.09 + 0.175 * row as f32;
+        block(area(0.035, y, 0.06, 0.11), palette.surface_active);
+        block(area(0.115, y + 0.035, 0.11, 0.04), if row == 0 { palette.accent } else { palette.secondary });
+    }
+    block(area(0.32, 0.09, 0.17, 0.27), palette.accent);
+    block(area(0.53, 0.14, 0.32, 0.07), palette.text);
+    block(area(0.53, 0.26, 0.2, 0.04), palette.secondary);
+    for row in 0..3 {
+        let y = 0.44 + 0.12 * row as f32;
+        block(area(0.32, y, 0.62, 0.085), palette.surface);
+        block(area(0.34, y + 0.025, 0.2, 0.035), palette.text);
+        block(area(0.8, y + 0.025, 0.11, 0.035), palette.dim);
+    }
+    block(area(0.3, 0.9, 0.52, 0.03), palette.surface_active);
+    block(area(0.3, 0.9, 0.22, 0.03), palette.accent);
+    painter.circle_filled(card.min + vec2(w * 0.15, h * 0.915), h * 0.05, palette.accent);
+}
+
+/// A card for each theme: the app in its colours over its name.
+fn theme_picker(app: &mut App, ui: &mut egui::Ui) {
+    enum Look {
+        /// Light on the left half, dark on the right.
+        Both(Palette, Palette),
+        One(Palette),
+    }
+    struct Card {
+        name: String,
+        kind: &'static str,
+        selected: bool,
+        look: Look,
+        action: Action,
+    }
+    let palette = app.palette;
+    let background = app.background_on();
+    let dynamic = app.settings.art_theme && !background;
+    // With a background on, no theme is in use.
+    let own = !background && !dynamic;
+    let built_in = own && app.settings.custom_theme.is_none();
+    let light_or_dark = |palette: &Palette| if palette.dark { "Dark" } else { "Light" };
+    let mut cards: Vec<Card> = ThemeChoice::ALL
+        .into_iter()
+        .map(|choice| {
+            let (look, kind) = match choice {
+                ThemeChoice::Light => (Look::One(Palette::light()), "Light"),
+                ThemeChoice::Dark => (Look::One(Palette::dark()), "Dark"),
+                ThemeChoice::System => (
+                    Look::Both(Palette::light(), Palette::dark()),
+                    "Light or dark, as your PC",
+                ),
+            };
+            Card {
+                name: choice.label(app.locale).into_owned(),
+                kind,
+                selected: built_in && app.settings.theme == choice,
+                look,
+                action: Action::SetTheme(choice),
+            }
+        })
+        .collect();
+    cards.push(Card {
+        name: "Dynamic".to_owned(),
+        kind: "Follows the song's cover",
+        selected: dynamic,
+        look: Look::One(app.dynamic_palette()),
+        action: Action::SetDynamicTheme,
+    });
+    cards.extend(
+        app.custom_themes
+            .picker_themes()
+            .filter(|theme| !theme.filename.eq_ignore_ascii_case("dynamic.json"))
+            .map(|theme| Card {
+                name: fastframe_theme::display_name(&theme.filename).to_owned(),
+                kind: light_or_dark(&theme.palette),
+                selected: own && app.settings.custom_theme.as_deref() == Some(theme.filename.as_str()),
+                look: Look::One(theme.palette),
+                action: Action::SetCustomTheme(theme.filename.clone()),
+            }),
+    );
+    let (columns, picture) = card_layout(ui);
+    let mut cards = cards.into_iter().peekable();
+    while cards.peek().is_some() {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = CARD_GAP;
+            for card in cards.by_ref().take(columns) {
+                let picked = picture_card(
+                    ui,
+                    &palette,
+                    picture,
+                    &card.name,
+                    card.kind,
+                    card.selected,
+                    |ui, rect| {
+                        let clip = rect.intersect(ui.clip_rect());
+                        match &card.look {
+                            Look::One(look) => {
+                                theme_preview(&ui.painter().with_clip_rect(clip), rect, look);
+                            }
+                            Look::Both(light, dark) => {
+                                let (left, right) = rect.split_left_right_at_fraction(0.5);
+                                for (half, look) in [(left, light), (right, dark)] {
+                                    let painter = ui.painter().with_clip_rect(half.intersect(clip));
+                                    theme_preview(&painter, rect, look);
+                                }
+                            }
+                        }
+                    },
+                );
+                if picked {
+                    app.actions.push(card.action);
+                }
+            }
+        });
+        ui.add_space(6.0);
+    }
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
@@ -1487,7 +1641,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         pair_row(fastframe_theme::Base::Dark),
         RowText::new(
             "Theme from album art".to_string(),
-            "The Dynamic theme: colours the whole app from the playing song's cover. Turns the background off."
+            "The Dynamic theme: colours the whole app from the playing song's cover. Only the cover gradient works with it; other backgrounds turn off."
                 .to_string(),
         ),
         RowText::new(
@@ -1496,6 +1650,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 .to_string(),
         )
         .when(dynamic_shown || app.settings.backdrop.from_cover()),
+        RowText::new(
+            "Cover gradient".to_string(),
+            "Spreads the cover's colours over the whole window, brightest in the corners. Part of the Dynamic theme."
+                .to_string(),
+        )
+        .when(dynamic_shown),
     ];
     for index in [8, 9, 10] {
         appearance_rows[index].available &= visualizers;
@@ -1503,123 +1663,35 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if in_tab(Tab::Appearance) && section_matches(&needle, &appearance, &appearance_rows) {
         any_visible = true;
         section(ui, &palette, &appearance, |ui| {
-            // Wide enough for the theme's two buttons side by side.
-            let theme_buttons_width = theme::soft_button_width(ui, &theme_guide)
-                + theme::soft_button_width(ui, &themes_folder)
-                + 6.0;
-            filtered_row_sized(
-                ui,
-                &palette,
-                &needle,
-                &appearance,
-                &appearance_rows[0],
-                theme_buttons_width,
-                |ui| {
-                    ui.with_layout(Layout::top_down(Align::Max), |ui| {
-                        // The setting row lays its control out with no
-                        // vertical spacing, so the buttons would touch the
-                        // menu above them: keep them as far below it as
-                        // they are apart.
-                        let gap = 6.0;
-                        ui.spacing_mut().item_spacing.y = gap;
-                        // With a background on, no theme is in use.
-                        let background = app.background_on();
-                        let dynamic = dynamic_shown;
-                        let selected = if background {
-                            std::borrow::Cow::Owned(format!("Background: {}", app.settings.backdrop.name()))
-                        } else if dynamic {
-                            std::borrow::Cow::Borrowed("Dynamic")
-                        } else {
-                            app.settings
-                                .custom_theme
-                                .as_deref()
-                                .map(|filename| fastframe_theme::display_name(filename).into())
-                                .unwrap_or_else(|| app.settings.theme.label(locale))
-                        };
-                        let response = egui::ComboBox::from_id_salt("appearance_theme")
-                            .selected_text(selected.as_ref())
-                            .width(200.0_f32.min(ui.available_width()))
-                            .show_ui(ui, |ui| {
-                                for choice in ThemeChoice::ALL {
-                                    if ui
-                                        .selectable_label(
-                                            !background && !dynamic
-                                                && app.settings.custom_theme.is_none()
-                                                && app.settings.theme == choice,
-                                            choice.label(locale).as_ref(),
-                                        )
-                                        .clicked()
-                                    {
-                                        app.actions.push(Action::SetTheme(choice));
-                                    }
-                                }
-                                if ui.selectable_label(dynamic, "Dynamic").clicked() {
-                                    app.actions.push(Action::SetDynamicTheme);
-                                }
-                                let mut themes = app.custom_themes.picker_themes()
-                                    .filter(|theme| !theme.filename.eq_ignore_ascii_case("dynamic.json"))
-                                    .peekable();
-                                if themes.peek().is_some() {
-                                    ui.separator();
-                                }
-                                for theme in themes {
-                                    if ui
-                                        .selectable_label(
-                                            !background && !dynamic && app.settings.custom_theme.as_deref()
-                                                == Some(theme.filename.as_str()),
-                                            fastframe_theme::display_name(&theme.filename),
-                                        )
-                                        .clicked()
-                                    {
-                                        app.actions
-                                            .push(Action::SetCustomTheme(theme.filename.clone()));
-                                    }
-                                }
-                            });
-                        response.response.widget_info(|| {
-                            let mut info = egui::WidgetInfo::labeled(
-                                egui::Role::ComboBox,
-                                ui.is_enabled(),
-                                theme_title.as_ref(),
-                            );
-                            info.current_text_value = Some(selected.to_string());
-                            info
-                        });
-                        // The guide to writing a theme sits beside the folder
-                        // it goes in, and above it when both do not fit.
-                        let (guide, folder) = (&theme_guide, &themes_folder);
-                        let mut buttons = |ui: &mut egui::Ui| {
-                            if theme::soft_button(ui, &palette, Some(Icon::Globe), guide, false)
-                                .clicked()
-                            {
-                                app.actions.push(Action::OpenUrl(THEMES_GUIDE_URL.into()));
-                            }
-                            if theme::soft_button(
-                                ui,
-                                &palette,
-                                Some(Icon::ExternalLink),
-                                folder,
-                                false,
-                            )
-                            .clicked()
-                            {
-                                app.actions.push(Action::OpenThemesFolder);
-                            }
-                        };
-                        let both = theme::soft_button_width(ui, guide)
-                            + theme::soft_button_width(ui, folder)
-                            + gap;
-                        if ui.available_width() >= both {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = gap;
-                                buttons(ui);
-                            });
-                        } else {
-                            buttons(ui);
-                        }
-                    });
-                },
-            );
+            if appearance_rows[0].matches(&needle, &appearance) {
+                widgets::setting_note(
+                    ui,
+                    &palette,
+                    &appearance_rows[0].title,
+                    &appearance_rows[0].description,
+                );
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                    let folder = theme::soft_button(
+                        ui,
+                        &palette,
+                        Some(Icon::ExternalLink),
+                        &themes_folder,
+                        false,
+                    );
+                    if folder.clicked() {
+                        app.actions.push(Action::OpenThemesFolder);
+                    }
+                    if theme::soft_button(ui, &palette, Some(Icon::Globe), &theme_guide, false)
+                        .clicked()
+                    {
+                        app.actions.push(Action::OpenUrl(THEMES_GUIDE_URL.into()));
+                    }
+                });
+                ui.add_space(12.0);
+                theme_picker(app, ui);
+                ui.add_space(14.0);
+            }
             for (row, base) in [
                 (&appearance_rows[11], fastframe_theme::Base::Light),
                 (&appearance_rows[12], fastframe_theme::Base::Dark),
@@ -1671,6 +1743,22 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             app.settings.art_theme = false;
                             changed = true;
                         }
+                    }
+                },
+            );
+            filtered_row(
+                ui,
+                &palette,
+                &needle,
+                &appearance,
+                &appearance_rows[15],
+                |ui| {
+                    use crate::backdrop::Backdrop;
+                    let title = appearance_rows[15].title.clone();
+                    let mut on = app.settings.backdrop == Backdrop::Gradient;
+                    if widgets::switch(ui, &palette, &title, &mut on).changed() {
+                        app.settings.backdrop = if on { Backdrop::Gradient } else { Backdrop::Plain };
+                        changed = true;
                     }
                 },
             );
@@ -1902,7 +1990,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let background_rows = [
         RowText::new(
             "Background".to_string(),
-            "A picture behind the whole window, in place of a theme: picking one pauses your theme, and picking a theme turns this off. Still ones cost nothing; the moving ones stop while Spotifast is covered or minimized.".to_string(),
+            "A picture behind the whole window, in place of a theme: picking one pauses your theme, and picking a theme turns this off. The cover gradient also works together with Dynamic. Still ones cost nothing; the moving ones stop while Spotifast is covered or minimized.".to_string(),
         ),
         RowText::new(
             "Gradient from".to_string(),
