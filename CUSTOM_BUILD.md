@@ -13,6 +13,12 @@ with this build here, not there.
 
 - **Dynamic** in Settings → Appearance takes its colours from the playing
   cover, blending from one song to the next, with a vibrance slider.
+- **Appearance in pictures**: every theme is a card with the app drawn small in
+  its colours, grouped into built in, dark and light. The tab is split into
+  Theme, Colour, Player bar visualizer and Layout, and the visualizer and the
+  side the cover gradient comes from are picked from pictures too.
+- **An accent colour of your own**: ten ready ones or one you mix, over any
+  theme but Dynamic, which keeps the song's. Text on it stays readable.
 - **Backgrounds** behind the whole window:
   - Still: Plain, Cover gradient, Album cover.
   - Moving: Starry night, Sunset sky, Aurora, Sakura, Sakura dusk, Palm beach,

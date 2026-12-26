@@ -2168,6 +2168,9 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
 }
 
 #[cfg(test)]
+mod still;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::AppOptions;
@@ -5683,7 +5686,7 @@ mod tests {
         let (ctx, mut app) = accessible_app("autoscroll-setting");
         let text = settings_text(&ctx, &mut app, "Middle-click autoscroll");
         assert_eq!(
-            text.iter().any(|text| text == "Appearance"),
+            text.iter().any(|text| text == "Layout"),
             cfg!(target_os = "linux")
         );
         if !cfg!(target_os = "linux") {
@@ -8166,26 +8169,40 @@ mod tests {
         let painted = view_frame(&ctx, &mut app, vec![], App::frame_ui);
         let title = sidebar_text(&painted, "Light mode theme");
         assert!(sidebar_text(&painted, "Dark mode theme").top() > title.top());
-        // The picker beside the title shows Spotifast's own Light.
-        let picker = painted
-            .iter()
-            .find(|(text, rect)| {
-                text == "Light" && (rect.center().y - title.center().y).abs() < 30.0
-            })
-            .map(|(_, rect)| rect.center())
-            .expect("light mode picker");
-        view_frame(
-            &ctx,
-            &mut app,
-            pointer_click(picker, egui::PointerButton::Primary),
-            App::frame_ui,
-        );
-        let painted = view_frame(&ctx, &mut app, vec![], App::frame_ui);
+        // Clicks the menu beside `title`, which shows `chosen`, and returns
+        // what the open menu lists: the page's theme cards name every theme
+        // too, so only what the click added counts.
+        let open = |app: &mut App, title: &str, chosen: &str| -> Vec<(String, egui::Rect)> {
+            let before = view_frame(&ctx, app, vec![], App::frame_ui);
+            let title = sidebar_text(&before, title);
+            let picker = before
+                .iter()
+                .find(|(text, rect)| {
+                    text == chosen && (rect.center().y - title.center().y).abs() < 30.0
+                })
+                .map(|(_, rect)| rect.center())
+                .expect("the mode's picker");
+            view_frame(
+                &ctx,
+                app,
+                pointer_click(picker, egui::PointerButton::Primary),
+                App::frame_ui,
+            );
+            view_frame(&ctx, app, vec![], App::frame_ui)
+                .into_iter()
+                .filter(|entry| !before.contains(entry))
+                .collect()
+        };
+        let lists = |menu: &[(String, egui::Rect)], name: &str| {
+            menu.iter().any(|(text, _)| text == name)
+        };
+        let menu = open(&mut app, "Light mode theme", "Light");
+        assert!(lists(&menu, "Light") && lists(&menu, "Latte"), "{menu:?}");
         assert!(
-            painted.iter().all(|(text, _)| text != "Mocha"),
-            "a dark palette is not offered for light mode"
+            !lists(&menu, "Mocha") && !lists(&menu, "Dark"),
+            "a dark palette is not offered for light mode: {menu:?}"
         );
-        let latte = sidebar_text(&painted, "Latte").center();
+        let latte = sidebar_text(&menu, "Latte").center();
         view_frame(
             &ctx,
             &mut app,
@@ -8197,6 +8214,26 @@ mod tests {
                 .theme_pair
                 .filename(fastframe_theme::Base::Light),
             Some("Latte.json")
+        );
+        for _ in 0..3 {
+            view_frame(&ctx, &mut app, vec![], App::frame_ui);
+        }
+        let menu = open(&mut app, "Dark mode theme", "Dark");
+        assert!(lists(&menu, "Dark") && lists(&menu, "Mocha"), "{menu:?}");
+        assert!(
+            !lists(&menu, "Latte") && !lists(&menu, "Light"),
+            "a light palette is not offered for dark mode: {menu:?}"
+        );
+        let mocha = sidebar_text(&menu, "Mocha").center();
+        view_frame(
+            &ctx,
+            &mut app,
+            pointer_click(mocha, egui::PointerButton::Primary),
+            App::frame_ui,
+        );
+        assert_eq!(
+            app.settings.theme_pair.filename(fastframe_theme::Base::Dark),
+            Some("Mocha.json")
         );
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         let id = accessible_node(&tree, "Light mode theme", egui::accesskit::Role::ComboBox);
@@ -8249,35 +8286,230 @@ mod tests {
         );
     }
 
-    /// The theme's buttons keep a gap below its menu rather than touching
-    /// it.
+    /// The theme's buttons stand clear of the text beside or above them and
+    /// of the cards above, in a wide window and in a narrow one.
     #[test]
-    fn the_theme_buttons_keep_a_gap_below_the_theme_menu() {
+    fn the_theme_buttons_keep_clear_of_the_text_and_the_cards() {
         let (ctx, mut app) = accessible_app("theme-buttons-gap");
         app.backend.shutdown();
-        app.open(Page::Settings);
         ctx.data_mut(|data| {
             data.insert_temp(egui::Id::unique("settings-filter"), "Theme".to_string())
         });
-        accessible_frame(&ctx, &mut app, vec![]);
-        accessible_frame(&ctx, &mut app, vec![]);
-        let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let bounds = |label: &str, role| {
-            let id = accessible_node(&tree, label, role);
-            tree.nodes
+        for width in [1280.0, 620.0, 420.0] {
+            let size = egui::vec2(width, 2200.0);
+            let draw = |app: &mut App| {
+                view_frame_sized(&ctx, app, vec![], crate::ui::settings::show, size)
+            };
+            for _ in 0..3 {
+                draw(&mut app);
+            }
+            let painted = draw(&mut app);
+            let buttons = ["Open themes folder", "How to make a theme"]
+                .map(|label| sidebar_text(&painted, label));
+            let detail = painted
                 .iter()
-                .find(|(node, _)| *node == id)
-                .and_then(|(_, node)| node.bounds())
-                .unwrap_or_else(|| panic!("{label} has bounds"))
+                .find(|(text, _)| text.starts_with("Put a theme file"))
+                .expect("what the folder is for")
+                .1;
+            let card = sidebar_text(&painted, "Light or dark, as your PC");
+            for button in buttons {
+                // The button reaches about seven points past its label.
+                let button = button.expand(7.0);
+                assert!(!button.intersects(detail), "{width}: {button:?} over {detail:?}");
+                assert!(button.right() <= width, "{width}: {button:?} is cut off");
+                assert!(
+                    button.top() - card.bottom() >= 4.0,
+                    "{width}: {button:?} touches the cards at {card:?}"
+                );
+            }
+            assert!(!buttons[0].expand(7.0).intersects(buttons[1].expand(7.0)));
+        }
+    }
+
+    /// The cards and colours of the Appearance tab answer the keyboard and
+    /// screen readers as one choice each, and a pick is saved.
+    #[test]
+    fn the_appearance_tab_picks_an_accent_and_a_visualizer() {
+        use crate::accent::AccentColour;
+        use crate::settings::PlayerBarVis;
+        use egui::accesskit::{Action as Press, Role, Toggled};
+        let (ctx, mut app) = accessible_app("appearance-picks");
+        app.backend.shutdown();
+        app.open(Page::Settings);
+        app.settings_tab = crate::ui::settings::Tab::Appearance;
+        let frame = |app: &mut App, events| accessible_frame_height(&ctx, app, events, 2600.0);
+        for _ in 0..3 {
+            frame(&mut app, vec![]);
+        }
+        let press = |tree: &egui::accesskit::TreeUpdate, name: &str| {
+            vec![accessible_action(
+                accessible_node(tree, name, Role::RadioButton),
+                Press::Click,
+                None,
+            )]
         };
-        let menu = bounds("Theme", egui::accesskit::Role::ComboBox);
-        let folder = bounds("Open themes folder", egui::accesskit::Role::Button);
-        assert!(
-            folder.y0 - menu.y1 >= 5.5,
-            "the menu ends at {} and the buttons start at {}",
-            menu.y1,
-            folder.y0
+        let picked = |tree: &egui::accesskit::TreeUpdate, name: &str| {
+            let id = accessible_node(tree, name, Role::RadioButton);
+            let (_, node) = tree.nodes.iter().find(|(node, _)| *node == id).unwrap();
+            assert!(node.bounds().is_some(), "{name} is drawn");
+            (node.toggled() == Some(Toggled::True), !node.is_disabled())
+        };
+        let tree = frame(&mut app, vec![]);
+        assert_eq!(picked(&tree, "Accent from the theme"), (true, true));
+        assert_eq!(picked(&tree, "Purple"), (false, true));
+        frame(&mut app, press(&tree, "Purple"));
+        let tree = frame(&mut app, vec![]);
+        let purple = AccentColour::Own([0xa7, 0x7b, 0xff]);
+        assert_eq!(app.settings.accent_colour, purple);
+        assert_eq!(picked(&tree, "Purple"), (true, true));
+        assert_eq!(picked(&tree, "Accent from the theme"), (false, true));
+        assert_eq!(app.palette.accent, egui::Color32::from_rgb(0xa7, 0x7b, 0xff));
+
+        assert_eq!(picked(&tree, "Off"), (true, true));
+        frame(&mut app, press(&tree, "Waveform"));
+        assert_eq!(app.settings.player_bar_vis, PlayerBarVis::Waveform);
+
+        // Another theme keeps the accent; Dynamic puts it aside, and says so.
+        frame(&mut app, press(&tree, "Light"));
+        frame(&mut app, vec![]);
+        assert!(!app.palette.dark);
+        assert_eq!(app.settings.accent_colour, purple);
+        assert_eq!(app.palette, purple.over(crate::theme::Palette::light()));
+        frame(&mut app, press(&tree, "Dynamic"));
+        frame(&mut app, vec![]);
+        let tree = frame(&mut app, vec![]);
+        assert_eq!(picked(&tree, "Purple"), (true, false));
+        assert_ne!(app.palette.accent, purple.over(app.palette).accent);
+        frame(&mut app, press(&tree, "Dark"));
+        frame(&mut app, vec![]);
+        assert_eq!(app.palette, purple.over(crate::theme::Palette::dark()));
+    }
+
+    /// Pictures of the Appearance tab at the sizes and themes it is meant
+    /// for, drawn without a window:
+    /// `SPOTIFAST_PICTURES=folder SPOTIFAST_TEST_THEMES=folder cargo test
+    /// --lib --features demo pictures_of -- --ignored`. A word in
+    /// `SPOTIFAST_PICTURES_ONLY` draws only the pictures with it in their name.
+    #[cfg(feature = "demo")]
+    #[test]
+    #[ignore = "writes pictures to SPOTIFAST_PICTURES"]
+    fn pictures_of_the_appearance_tab() {
+        use crate::accent::AccentColour;
+        use crate::backdrop::Backdrop;
+        use crate::settings::{PlayerBarVis, ThemeChoice};
+        type Setup = fn(&mut App, &egui::Context);
+        fn pick(app: &mut App, name: &str) {
+            let theme = app.custom_themes.find(name).unwrap_or_else(|| panic!("{name}")).clone();
+            app.settings.custom_theme = Some(name.to_owned());
+            app.settings.custom_theme_cache = Some(theme);
+        }
+        let dark: Setup = |app, _| app.settings.theme = ThemeChoice::Dark;
+        let light: Setup = |app, _| app.settings.theme = ThemeChoice::Light;
+        let system: Setup = |_, _| {};
+        let gold: Setup = |app, _| pick(app, "Royal Gold.json");
+        let accent: Setup = |app, _| {
+            pick(app, "Nord.json");
+            app.settings.accent_colour = AccentColour::Own([0xff, 0x6f, 0xb5]);
+        };
+        let own_accent: Setup = |app, _| {
+            app.settings.theme = ThemeChoice::Light;
+            app.settings.accent_colour = AccentColour::Own([0x7a, 0x20, 0xd0]);
+        };
+        let dynamic: Setup = |app, ctx| app.apply(Action::SetDynamicTheme, ctx);
+        let dynamic_gradient: Setup = |app, ctx| {
+            app.apply(Action::SetDynamicTheme, ctx);
+            app.settings.backdrop = Backdrop::Gradient;
+        };
+        let background: Setup = |app, _| app.settings.backdrop = Backdrop::StarryNight;
+        let cases: [(&str, Setup, [usize; 2], f32); 16] = [
+            ("dark-1200", dark, [1200, 2700], 1.0),
+            ("light-1200", light, [1200, 2700], 1.0),
+            ("gold-1200", gold, [1200, 2700], 1.0),
+            ("dynamic-gradient-1200", dynamic_gradient, [1200, 2900], 1.0),
+            ("dynamic-1200", dynamic, [1200, 2700], 1.0),
+            ("background-1200", background, [1200, 2700], 1.0),
+            ("accent-1200", accent, [1200, 2700], 1.0),
+            ("own-accent-light-1200", own_accent, [1200, 2700], 1.0),
+            ("system-1200", system, [1200, 2900], 1.0),
+            ("dark-900", dark, [900, 2900], 1.0),
+            ("light-900-zoom90", light, [900, 2700], 0.9),
+            ("dynamic-gradient-900", dynamic_gradient, [900, 3200], 1.0),
+            ("gold-1936-zoom90", gold, [1936, 1048], 0.9),
+            ("background-1936", background, [1936, 1048], 1.0),
+            ("dynamic-gradient-1936-zoom90", dynamic_gradient, [1936, 1048], 0.9),
+            ("light-1936", light, [1936, 1048], 1.0),
+        ];
+        let out = std::path::PathBuf::from(
+            std::env::var_os("SPOTIFAST_PICTURES").expect("SPOTIFAST_PICTURES"),
         );
+        std::fs::create_dir_all(&out).unwrap();
+        let themes = std::env::var_os("SPOTIFAST_TEST_THEMES").expect("SPOTIFAST_TEST_THEMES");
+        let only = std::env::var("SPOTIFAST_PICTURES_ONLY").unwrap_or_default();
+        for (name, setup, size, zoom) in cases {
+            if !name.contains(&only) {
+                continue;
+            }
+            let (ctx, mut app) = accessible_app(&format!("pictures-{name}"));
+            ctx.add_texture_loader(std::sync::Arc::new(still::Covers::default()));
+            let folder = app.dirs.config.join("themes");
+            std::fs::create_dir_all(&folder).unwrap();
+            for entry in std::fs::read_dir(&themes).unwrap().flatten() {
+                if entry.path().extension().is_some_and(|kind| kind == "json") {
+                    std::fs::copy(entry.path(), folder.join(entry.file_name())).unwrap();
+                }
+            }
+            app.load_custom_themes(&crate::backend::Waker::default());
+            for _ in 0..500 {
+                if app.custom_themes.poll() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            if let Some(url) = app.now_playing_art_url() {
+                let cover = image::DynamicImage::ImageRgb8(still::cover(&url));
+                let art = crate::art_theme::extract(&cover);
+                let main = crate::art_theme::hsl(art.main.hue, art.main.sat, art.main.light);
+                app.remember_art(&url, art, main);
+            }
+            app.open(Page::Settings);
+            app.settings_tab = crate::ui::settings::Tab::Appearance;
+            app.settings.player_bar_vis = PlayerBarVis::Spectrum;
+            app.demo_windows_controls = true;
+            app.settings.zoom = zoom;
+            setup(&mut app, &ctx);
+            app.apply(Action::SettingsChanged, &ctx);
+            ctx.set_zoom_factor(zoom);
+            let mut canvas = still::Canvas::default();
+            let mut last = None;
+            // The painted scenes are decoded beside the app, so one takes longer.
+            let frames = if app.background_on() { 60 } else { 12 };
+            for frame in 0..frames {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(size[0] as f32, size[1] as f32) / zoom,
+                        )),
+                        system_theme: Some(egui::Theme::Dark),
+                        time: Some(1.0 + f64::from(frame) * 0.5),
+                        max_texture_side: Some(8192),
+                        ..Default::default()
+                    },
+                    |ui| app.frame_ui(ui),
+                );
+                canvas.upload(&mut output.textures_delta);
+                last = Some((output.shapes, output.pixels_per_point));
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            }
+            let (shapes, scale) = last.unwrap();
+            assert!((scale - zoom).abs() < 0.01, "{scale}");
+            canvas
+                .draw(&ctx, shapes, scale, size)
+                .save(out.join(format!("{name}.png")))
+                .unwrap();
+            println!("drew {name}");
+            app.backend.shutdown();
+        }
     }
 
     /// The painted rect of a sidebar label, for pointer tests against the

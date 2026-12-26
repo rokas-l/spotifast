@@ -268,7 +268,7 @@ fn hsl_rgb(hue: f32, sat: f32, light: f32) -> [u8; 3] {
     [r, g, b].map(|v| (v * 255.0).round() as u8)
 }
 
-fn luminance(colour: Color32) -> f32 {
+pub(crate) fn luminance(colour: Color32) -> f32 {
     let lin = |v: u8| {
         let v = v as f32 / 255.0;
         if v <= 0.03928 {
@@ -278,6 +278,16 @@ fn luminance(colour: Color32) -> f32 {
         }
     };
     0.2126 * lin(colour.r()) + 0.7152 * lin(colour.g()) + 0.0722 * lin(colour.b())
+}
+
+/// Text on `accent`: near-black or white, whichever contrasts more; the two
+/// tie at a relative luminance of about 0.19.
+pub(crate) fn text_on(accent: Color32) -> Color32 {
+    if luminance(accent) > 0.19 {
+        Color32::from_rgb(0x10, 0x10, 0x14)
+    } else {
+        Color32::WHITE
+    }
 }
 
 /// The saturation the interface uses for `colour` at `vibrance` (1.0 is the
@@ -341,13 +351,7 @@ pub fn palette(base: &Palette, art: &ArtTheme, vibrance: f32) -> Palette {
         p.tint = Color32::from_rgba_unmultiplied(tint[0], tint[1], tint[2], 0x30);
         p.overlay = p.panel;
     }
-    // Text on the accent: near-black or white, whichever contrasts more; the
-    // two tie at a relative luminance of about 0.18.
-    p.on_accent = if luminance(p.accent) > 0.18 {
-        Color32::from_rgb(0x10, 0x10, 0x14)
-    } else {
-        Color32::WHITE
-    };
+    p.on_accent = text_on(p.accent);
     p
 }
 

@@ -35,7 +35,7 @@ const WAVE_LAYERS: [(f32, f32); 3] = [(9.0, 0.06), (4.0, 0.16), (1.6, 0.85)];
 const WAVE_FILL_ALPHA: f32 = 0.14;
 const WAVE_ECHO_ALPHA: f32 = 0.18;
 /// How much more strongly the visualizer paints over a light bar.
-const LIGHT_STRENGTH: f32 = 1.5;
+pub(super) const LIGHT_STRENGTH: f32 = 1.5;
 /// The gap between spectrum bars.
 const SPECTRUM_GAP: f32 = 2.0;
 
@@ -192,7 +192,7 @@ fn visualizer(app: &mut App, ui: &egui::Ui, rect: Rect, now: Option<&NowPlaying>
 /// brightness, so the words the bars pass behind always stand out: no lighter
 /// than [`DARK_CEILING`] under the dark theme's white text, no darker than
 /// [`LIGHT_FLOOR`] under the light theme's dark text.
-fn vis_colours(art: Option<&[[u8; 3]]>, accent: Color32, dark: bool) -> Vec<Color32> {
+pub(super) fn vis_colours(art: Option<&[[u8; 3]]>, accent: Color32, dark: bool) -> Vec<Color32> {
     use crate::images::has_hue;
     use egui::ecolor::Hsva;
     let keep = |mut colour: Hsva, vivid: bool| {
@@ -278,7 +278,7 @@ fn shaded(mesh: &mut egui::Mesh, rect: Rect, top: Color32, bottom: Color32) {
 /// visualizer's colours from the bass to the treble, with a soft glow, a
 /// peak cap hanging above each, and the whole foot of the bar breathing with
 /// the bass.
-fn spectrum(
+pub(super) fn spectrum(
     painter: &egui::Painter,
     rect: Rect,
     levels: &[f32],
@@ -344,7 +344,7 @@ fn spectrum(
 /// The wave as a neon line in layers of glow, swept across the visualizer's
 /// colours from the bass to the treble, over a faint shading down to the
 /// midline and a dim mirrored echo.
-fn waveform(
+pub(super) fn waveform(
     painter: &egui::Painter,
     rect: Rect,
     trace: &[f32],

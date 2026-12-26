@@ -6,7 +6,7 @@ use crate::api::models::pick_image;
 use crate::app::App;
 use crate::i18n::{gettext, ngettext, pgettext};
 use crate::model::{Action, Dialog};
-use crate::settings::{LanguageChoice, ProxyMode, ThemeChoice};
+use crate::settings::ProxyMode;
 use crate::theme::{self, Icon, Palette};
 use crate::winamp::SkinKind;
 
@@ -33,8 +33,8 @@ pub(crate) fn row_matches(needle: &str, title: &str, description: &str) -> bool 
 /// Text shared by section selection and the rendered row. Conditional rows
 /// participate only on the platforms and account states where they exist.
 pub(super) struct RowText<'a> {
-    title: std::borrow::Cow<'a, str>,
-    description: std::borrow::Cow<'a, str>,
+    pub(super) title: std::borrow::Cow<'a, str>,
+    pub(super) description: std::borrow::Cow<'a, str>,
     available: bool,
 }
 
@@ -63,8 +63,6 @@ impl<'a> RowText<'a> {
     }
 }
 
-/// The guide to writing a palette file for the themes folder.
-const THEMES_GUIDE_URL: &str = "https://github.com/rokas-l/spotifast/blob/main/docs/_reference/settings-and-files.md#custom-themes";
 /// Saving the equalizer as a named preset, and deleting the saved preset
 /// that is in use (#702).
 fn eq_preset_controls(app: &mut App, ui: &mut egui::Ui, current: Option<&str>) {
@@ -140,7 +138,7 @@ const RELEASE_NOTES_URL: &str = concat!(
 /// shared desktop layer Spotifast is built on, so it is named there by name.
 const FASTFRAME_URL: &str = "https://fastframe.dev";
 
-fn section_matches(needle: &str, title: &str, rows: &[RowText<'_>]) -> bool {
+pub(super) fn section_matches(needle: &str, title: &str, rows: &[RowText<'_>]) -> bool {
     let needle = needle.trim().to_lowercase();
     rows.iter().any(|row| row.matches(&needle, title))
 }
@@ -172,7 +170,7 @@ pub(super) fn filtered_note(
 }
 
 /// `filtered_row` for a control that needs `control_width` points.
-fn filtered_row_sized(
+pub(super) fn filtered_row_sized(
     ui: &mut egui::Ui,
     palette: &Palette,
     needle: &str,
@@ -226,7 +224,7 @@ fn slider_value_style(style: &mut egui::Style, palette: &Palette) {
 /// A settings slider with its value box beside it, where egui's own slider
 /// would put it. The two are drawn apart so each keeps its own rounding;
 /// `slider` and `value` set up each part for `number` over `range`.
-fn setting_slider<N: egui::emath::Numeric>(
+pub(super) fn setting_slider<N: egui::emath::Numeric>(
     ui: &mut egui::Ui,
     palette: &Palette,
     number: &mut N,
@@ -261,7 +259,7 @@ const PROXY_DIRTY_ID: &str = "proxy-settings-dirty";
 
 /// A frame-rate dial: 30, 60, the screen's rate once known, the current rate
 /// and Uncapped. Returns the rate a move lands on.
-fn frame_rate_dial(
+pub(super) fn frame_rate_dial(
     ui: &mut egui::Ui,
     palette: &Palette,
     locale: crate::i18n::Locale,
@@ -359,7 +357,7 @@ fn skin_part(
     ui.add_space(14.0);
 }
 
-fn section(
+pub(super) fn section(
     ui: &mut egui::Ui,
     palette: &Palette,
     title: &str,
@@ -520,10 +518,10 @@ fn equalizer_status(app: &App, processing: bool) -> &'static str {
     }
 }
 
-const CARD_GAP: f32 = 12.0;
+pub(super) const CARD_GAP: f32 = 12.0;
 
 /// How many picture cards fit side by side here, and one picture's size.
-fn card_layout(ui: &egui::Ui) -> (usize, egui::Vec2) {
+pub(super) fn card_layout(ui: &egui::Ui) -> (usize, egui::Vec2) {
     let columns = ((ui.available_width() + CARD_GAP) / (150.0 + CARD_GAP)).floor().max(1.0);
     let width = ((ui.available_width() - CARD_GAP * (columns - 1.0)) / columns).floor().max(1.0);
     (columns as usize, vec2(width, (width * 0.58).round()))
@@ -531,7 +529,7 @@ fn card_layout(ui: &egui::Ui) -> (usize, egui::Vec2) {
 
 /// One picture over its name and a word about it, outlined when `selected`.
 /// Returns whether it was picked.
-fn picture_card(
+pub(super) fn picture_card(
     ui: &mut egui::Ui,
     palette: &Palette,
     picture: egui::Vec2,
@@ -629,138 +627,6 @@ fn backdrop_picker(app: &mut App, ui: &mut egui::Ui) -> Option<crate::backdrop::
         ui.add_space(6.0);
     }
     picked
-}
-
-/// The app in miniature, in a theme's colours: sidebar, page and player bar.
-fn theme_preview(painter: &egui::Painter, card: egui::Rect, palette: &Palette) {
-    let (w, h) = (card.width(), card.height());
-    let area = |x: f32, y: f32, width: f32, height: f32| {
-        egui::Rect::from_min_size(
-            card.min + vec2(w * x, h * y),
-            vec2(w * width, h * height),
-        )
-    };
-    let block = |rect: egui::Rect, colour| {
-        painter.rect_filled(rect, CornerRadius::same(2), colour);
-    };
-    painter.rect_filled(card, CornerRadius::ZERO, palette.window);
-    painter.rect_filled(area(0.0, 0.0, 0.26, 0.82), CornerRadius::ZERO, palette.panel);
-    painter.rect_filled(area(0.0, 0.82, 1.0, 0.18), CornerRadius::ZERO, palette.panel);
-    for row in 0..4 {
-        let y = 0.09 + 0.175 * row as f32;
-        block(area(0.035, y, 0.06, 0.11), palette.surface_active);
-        block(area(0.115, y + 0.035, 0.11, 0.04), if row == 0 { palette.accent } else { palette.secondary });
-    }
-    block(area(0.32, 0.09, 0.17, 0.27), palette.accent);
-    block(area(0.53, 0.14, 0.32, 0.07), palette.text);
-    block(area(0.53, 0.26, 0.2, 0.04), palette.secondary);
-    for row in 0..3 {
-        let y = 0.44 + 0.12 * row as f32;
-        block(area(0.32, y, 0.62, 0.085), palette.surface);
-        block(area(0.34, y + 0.025, 0.2, 0.035), palette.text);
-        block(area(0.8, y + 0.025, 0.11, 0.035), palette.dim);
-    }
-    block(area(0.3, 0.9, 0.52, 0.03), palette.surface_active);
-    block(area(0.3, 0.9, 0.22, 0.03), palette.accent);
-    painter.circle_filled(card.min + vec2(w * 0.15, h * 0.915), h * 0.05, palette.accent);
-}
-
-/// A card for each theme: the app in its colours over its name.
-fn theme_picker(app: &mut App, ui: &mut egui::Ui) {
-    enum Look {
-        /// Light on the left half, dark on the right.
-        Both(Palette, Palette),
-        One(Palette),
-    }
-    struct Card {
-        name: String,
-        kind: &'static str,
-        selected: bool,
-        look: Look,
-        action: Action,
-    }
-    let palette = app.palette;
-    let background = app.background_on();
-    let dynamic = app.settings.art_theme && !background;
-    // With a background on, no theme is in use.
-    let own = !background && !dynamic;
-    let built_in = own && app.settings.custom_theme.is_none();
-    let light_or_dark = |palette: &Palette| if palette.dark { "Dark" } else { "Light" };
-    let mut cards: Vec<Card> = ThemeChoice::ALL
-        .into_iter()
-        .map(|choice| {
-            let (look, kind) = match choice {
-                ThemeChoice::Light => (Look::One(Palette::light()), "Light"),
-                ThemeChoice::Dark => (Look::One(Palette::dark()), "Dark"),
-                ThemeChoice::System => (
-                    Look::Both(Palette::light(), Palette::dark()),
-                    "Light or dark, as your PC",
-                ),
-            };
-            Card {
-                name: choice.label(app.locale).into_owned(),
-                kind,
-                selected: built_in && app.settings.theme == choice,
-                look,
-                action: Action::SetTheme(choice),
-            }
-        })
-        .collect();
-    cards.push(Card {
-        name: "Dynamic".to_owned(),
-        kind: "Follows the song's cover",
-        selected: dynamic,
-        look: Look::One(app.dynamic_palette()),
-        action: Action::SetDynamicTheme,
-    });
-    cards.extend(
-        app.custom_themes
-            .picker_themes()
-            .filter(|theme| !theme.filename.eq_ignore_ascii_case("dynamic.json"))
-            .map(|theme| Card {
-                name: fastframe_theme::display_name(&theme.filename).to_owned(),
-                kind: light_or_dark(&theme.palette),
-                selected: own && app.settings.custom_theme.as_deref() == Some(theme.filename.as_str()),
-                look: Look::One(theme.palette),
-                action: Action::SetCustomTheme(theme.filename.clone()),
-            }),
-    );
-    let (columns, picture) = card_layout(ui);
-    let mut cards = cards.into_iter().peekable();
-    while cards.peek().is_some() {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = CARD_GAP;
-            for card in cards.by_ref().take(columns) {
-                let picked = picture_card(
-                    ui,
-                    &palette,
-                    picture,
-                    &card.name,
-                    card.kind,
-                    card.selected,
-                    |ui, rect| {
-                        let clip = rect.intersect(ui.clip_rect());
-                        match &card.look {
-                            Look::One(look) => {
-                                theme_preview(&ui.painter().with_clip_rect(clip), rect, look);
-                            }
-                            Look::Both(light, dark) => {
-                                let (left, right) = rect.split_left_right_at_fraction(0.5);
-                                for (half, look) in [(left, light), (right, dark)] {
-                                    let painter = ui.painter().with_clip_rect(half.intersect(clip));
-                                    theme_preview(&painter, rect, look);
-                                }
-                            }
-                        }
-                    },
-                );
-                if picked {
-                    app.actions.push(card.action);
-                }
-            }
-        });
-        ui.add_space(6.0);
-    }
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
@@ -1512,478 +1378,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         });
     }
 
-    let appearance = gettext(locale, "Appearance");
-    let theme_title = gettext(locale, "Theme");
-    let theme_guide = gettext(locale, "How to make a theme");
-    let themes_folder = gettext(locale, "Open themes folder");
-    let accent_from_art = gettext(locale, "Colour from album art");
-    let sidebar_compact = gettext(locale, "Compact library sidebar");
-    let tracklist_compact = gettext(locale, "Compact track list");
-    let middle_click = gettext(locale, "Middle-click autoscroll");
-    let custom_titlebar = gettext(locale, "Custom title bar");
-    let show_custom_titlebar = cfg!(target_os = "linux") || app.windows_controls_visible();
-    let player_bar_vis = gettext(locale, "Player bar visualizer");
-    let player_bar_vis_click = gettext(locale, "Click player bar to change visualizer");
-    // Follow system's own light and dark palettes. Omarchy's palette already
-    // follows the desktop, so they are offered only without it.
-    let dynamic_shown = app.settings.art_theme && !app.background_on();
-    let show_pair = !app.background_on() && !app.settings.art_theme && app.settings.custom_theme.is_none()
-        && app.settings.theme == ThemeChoice::System
-        && !app.custom_themes.follows_omarchy();
-    let pair_row = |base: fastframe_theme::Base| {
-        let (title, usage) = match base {
-            fastframe_theme::Base::Light => (
-                gettext(locale, "Light mode theme"),
-                gettext(
-                    locale,
-                    "Used while your computer is in light mode. Only light themes are listed.",
-                ),
-            ),
-            fastframe_theme::Base::Dark => (
-                gettext(locale, "Dark mode theme"),
-                gettext(
-                    locale,
-                    "Used while your computer is in dark mode. Only dark themes are listed.",
-                ),
-            ),
-        };
-        let detail = theme::pair_detail(&app.custom_themes, locale, &app.settings.theme_pair, base);
-        RowText::new(title, if detail.is_empty() { usage } else { detail }).when(show_pair)
-    };
-    let mut appearance_rows = [
-        RowText::new(theme_title.clone(), {
-            let detail = theme::catalog_detail(
-                &app.custom_themes,
-                locale,
-                app.settings.custom_theme.as_deref(),
-            );
-            if !detail.is_empty() {
-                detail
-            } else if app.custom_themes.follows_omarchy() {
-                gettext(locale, "Follow system uses your Omarchy colours.")
-            } else {
-                gettext(
-                    locale,
-                    "Follow system uses your desktop's light or dark appearance.",
-                )
-            }
-        }),
-        RowText::new(
-            gettext(locale, "Language"),
-            gettext(
-                locale,
-                "System follows your computer's language. Untranslated text stays in English.",
-            ),
-        ),
-        RowText::new(
-            accent_from_art.clone(),
-            gettext(
-                locale,
-                "Use the current cover's colour on pages and the player bar.",
-            ),
-        ),
-        RowText::new(
-            sidebar_compact.clone(),
-            gettext(locale, "Show names without covers in the sidebar."),
-        ),
-        RowText::new(
-            tracklist_compact.clone(),
-            gettext(locale, "Show each track on one line without a cover."),
-        ),
-        RowText::new(
-            gettext(locale, "Interface zoom"),
-            super::keys::platform_shortcut(
-                &gettext(
-                    locale,
-                    "Ctrl+Plus and Ctrl+Minus work anywhere; Ctrl+0 resets.",
-                ),
-                &gettext(
-                    locale,
-                    "Cmd+Plus and Cmd+Minus work anywhere; Cmd+0 resets.",
-                ),
-            )
-            .to_owned(),
-        ),
-        RowText::new(
-            middle_click.clone(),
-            gettext(
-                locale,
-                "Middle-click a list, then move the pointer to scroll it. Off by default, because a middle click usually pastes on Linux.",
-            ),
-        )
-        .when(cfg!(target_os = "linux")),
-        RowText::new(
-            custom_titlebar.clone(),
-            gettext(
-                locale,
-                "Draw Spotifast's own title bar and window buttons instead of the desktop's.",
-            ),
-        )
-        .when(show_custom_titlebar),
-        RowText::new(
-            player_bar_vis.clone(),
-            gettext(
-                locale,
-                "Show the song moving behind the player bar's controls while it plays here.",
-            ),
-        ),
-        RowText::new(
-            player_bar_vis_click.clone(),
-            gettext(locale, "Allow clicks on empty player bar space to cycle the visualizer."),
-        ),
-        RowText::new(
-            gettext(locale, "Frame rate"),
-            gettext(
-                locale,
-                "How often the player bar and mini player visualizers draw. Lower rates use fewer resources. MilkDrop has its own.",
-            ),
-        ),
-        pair_row(fastframe_theme::Base::Light),
-        pair_row(fastframe_theme::Base::Dark),
-        RowText::new(
-            "Theme from album art".to_string(),
-            "The Dynamic theme: colours the whole app from the playing song's cover. Only the cover gradient works with it; other backgrounds turn off."
-                .to_string(),
-        ),
-        RowText::new(
-            "Album art vibrance".to_string(),
-            "How colourful the album art theme is. 0% is grey, 100% the default, 200% as bold as it goes."
-                .to_string(),
-        )
-        .when(dynamic_shown || app.settings.backdrop.from_cover()),
-        RowText::new(
-            "Cover gradient".to_string(),
-            "Spreads the cover's colours over the whole window, brightest in the corners. Part of the Dynamic theme."
-                .to_string(),
-        )
-        .when(dynamic_shown),
-    ];
-    for index in [8, 9, 10] {
-        appearance_rows[index].available &= visualizers;
-    }
-    if in_tab(Tab::Appearance) && section_matches(&needle, &appearance, &appearance_rows) {
-        any_visible = true;
-        section(ui, &palette, &appearance, |ui| {
-            if appearance_rows[0].matches(&needle, &appearance) {
-                widgets::setting_note(
-                    ui,
-                    &palette,
-                    &appearance_rows[0].title,
-                    &appearance_rows[0].description,
-                );
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                    let folder = theme::soft_button(
-                        ui,
-                        &palette,
-                        Some(Icon::ExternalLink),
-                        &themes_folder,
-                        false,
-                    );
-                    if folder.clicked() {
-                        app.actions.push(Action::OpenThemesFolder);
-                    }
-                    if theme::soft_button(ui, &palette, Some(Icon::Globe), &theme_guide, false)
-                        .clicked()
-                    {
-                        app.actions.push(Action::OpenUrl(THEMES_GUIDE_URL.into()));
-                    }
-                });
-                ui.add_space(12.0);
-                theme_picker(app, ui);
-                ui.add_space(14.0);
-            }
-            for (row, base) in [
-                (&appearance_rows[11], fastframe_theme::Base::Light),
-                (&appearance_rows[12], fastframe_theme::Base::Dark),
-            ] {
-                filtered_row(ui, &palette, &needle, &appearance, row, |ui| {
-                    pair_picker(app, ui, base, &row.title);
-                });
-            }
-            filtered_row(
-                ui,
-                &palette,
-                &needle,
-                &appearance,
-                &appearance_rows[1],
-                |ui| language_picker(app, ui),
-            );
-            filtered_row(
-                ui,
-                &palette,
-                &needle,
-                &appearance,
-                &appearance_rows[2],
-                |ui| {
-                    if widgets::switch(
-                        ui,
-                        &palette,
-                        &accent_from_art,
-                        &mut app.settings.accent_from_art,
-                    )
-                    .changed()
-                    {
-                        changed = true;
-                    }
-                },
-            );
-            filtered_row(
-                ui,
-                &palette,
-                &needle,
-                &appearance,
-                &appearance_rows[13],
-                |ui| {
-                    let title = appearance_rows[13].title.clone();
-                    let mut on = dynamic_shown;
-                    if widgets::switch(ui, &palette, &title, &mut on).changed() {
-                        if on {
-                            app.actions.push(Action::SetDynamicTheme);
-                        } else {
-                            app.settings.art_theme = false;
-                            changed = true;
-                        }
-                    }
-                },
-            );
-            filtered_row(
-                ui,
-                &palette,
-                &needle,
-                &appearance,
-                &appearance_rows[15],
-                |ui| {
-                    use crate::backdrop::Backdrop;
-                    let title = appearance_rows[15].title.clone();
-                    let mut on = app.settings.backdrop == Backdrop::Gradient;
-                    if widgets::switch(ui, &palette, &title, &mut on).changed() {
-                        app.settings.backdrop = if on { Backdrop::Gradient } else { Backdrop::Plain };
-                        changed = true;
-                    }
-                },
-            );
-            filtered_row(
-                ui,
-                &palette,
-                &needle,
-                &appearance,
-                &appearance_rows[14],
-                |ui| {
-                    let mut percent = (app.settings.art_vibrance * 100.0).round() as u32;
-                    if setting_slider(
-                        ui,
-                        &palette,
-                        &mut percent,
-                        0..=200,
-                        |slider| slider.step_by(5.0),
-                        |value| value.speed(1.0).suffix("%"),
-                    )
-                    .changed()
-                    {
-                        app.settings.art_vibrance = percent as f32 / 100.0;
-                        changed = true;
-                    }
-                },
-            );
-            {
-                use crate::settings::PlayerBarVis;
-                let choices = [
-                    (PlayerBarVis::Off, gettext(locale, "Off")),
-                    (PlayerBarVis::Spectrum, gettext(locale, "Spectrum")),
-                    (PlayerBarVis::Waveform, gettext(locale, "Waveform")),
-                ];
-                let choice_gap = 6.0;
-                let choices_width = choices
-                    .iter()
-                    .map(|(_, label)| theme::soft_button_width(ui, label))
-                    .sum::<f32>()
-                    + choice_gap * (choices.len() - 1) as f32;
-                filtered_row_sized(
-                    ui,
-                    &palette,
-                    &needle,
-                    &appearance,
-                    &appearance_rows[8],
-                    choices_width,
-                    |ui| {
-                        let mut choose = |ui: &mut egui::Ui, mode: PlayerBarVis, label: &str| {
-                            if theme::soft_button(
-                                ui,
-                                &palette,
-                                None,
-                                label,
-                                app.settings.player_bar_vis == mode,
-                            )
-                            .clicked()
-                                && app.settings.player_bar_vis != mode
-                            {
-                                app.settings.player_bar_vis = mode;
-                                changed = true;
-                            }
-                        };
-                        if ui.available_width() >= choices_width {
-                            // Laid right to left, so the last choice goes first.
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = choice_gap;
-                                for (mode, label) in choices.iter().rev() {
-                                    choose(ui, *mode, label);
-                                }
-                            });
-                        } else {
-                            ui.with_layout(Layout::top_down(Align::Max), |ui| {
-                                ui.spacing_mut().item_spacing.y = choice_gap;
-                                for (mode, label) in &choices {
-                                    choose(ui, *mode, label);
-                                }
-                            });
-                        }
-                    },
-                );
-            }
-            filtered_row(
-                ui,
-                &palette,
-                &needle,
-                &appearance,
-                &appearance_rows[9],
-                |ui| {
-                    if widgets::switch(
-                        ui,
-                        &palette,
-                        &player_bar_vis_click,
-                        &mut app.settings.player_bar_vis_click,
-                    )
-                    .changed()
-                    {
-                        changed = true;
-                    }
-                },
-            );
-            filtered_row(
-                ui,
-                &palette,
-                &needle,
-                &appearance,
-                &appearance_rows[10],
-                |ui| {
-                    if let Some(rate) = frame_rate_dial(
-                        ui,
-                        &palette,
-                        locale,
-                        app.visualiser_screen_hz(),
-                        app.settings.visualizer_fps,
-                    ) {
-                        app.settings.visualizer_fps = rate;
-                        changed = true;
-                    }
-                },
-            );
-            filtered_row(
-                ui,
-                &palette,
-                &needle,
-                &appearance,
-                &appearance_rows[3],
-                |ui| {
-                    if widgets::switch(
-                        ui,
-                        &palette,
-                        &sidebar_compact,
-                        &mut app.settings.sidebar_compact,
-                    )
-                    .changed()
-                    {
-                        changed = true;
-                    }
-                },
-            );
-            filtered_row(
-                ui,
-                &palette,
-                &needle,
-                &appearance,
-                &appearance_rows[4],
-                |ui| {
-                    if widgets::switch(
-                        ui,
-                        &palette,
-                        &tracklist_compact,
-                        &mut app.settings.tracklist_compact,
-                    )
-                    .changed()
-                    {
-                        changed = true;
-                    }
-                },
-            );
-            filtered_row(
-                ui,
-                &palette,
-                &needle,
-                &appearance,
-                &appearance_rows[5],
-                |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        let mut zoom = app.settings.zoom;
-                        if theme::soft_button(ui, &palette, None, "+", false).clicked() {
-                            zoom = (zoom + 0.1).min(2.5);
-                        }
-                        theme::text(
-                            ui,
-                            format!("{:.0}%", zoom * 100.0),
-                            theme::medium(13.5),
-                            palette.text,
-                        );
-                        if theme::soft_button(ui, &palette, None, "-", false).clicked() {
-                            zoom = (zoom - 0.1).max(0.5);
-                        }
-                        if (zoom - app.settings.zoom).abs() > 0.001 {
-                            app.settings.zoom = zoom;
-                            ui.ctx().set_zoom_factor(zoom);
-                            app.mark_settings_dirty();
-                        }
-                    });
-                },
-            );
-            if cfg!(target_os = "linux") {
-                filtered_row(
-                    ui,
-                    &palette,
-                    &needle,
-                    &appearance,
-                    &appearance_rows[6],
-                    |ui| {
-                        if widgets::switch(
-                            ui,
-                            &palette,
-                            &middle_click,
-                            &mut app.settings.middle_click_autoscroll,
-                        )
-                        .changed()
-                        {
-                            changed = true;
-                        }
-                    },
-                );
-            }
-            if show_custom_titlebar {
-                filtered_row(
-                    ui,
-                    &palette,
-                    &needle,
-                    &appearance,
-                    &appearance_rows[7],
-                    |ui| {
-                        let mut custom = app.settings.custom_titlebar;
-                        if widgets::switch(ui, &palette, &custom_titlebar, &mut custom).changed() {
-                            app.actions.push(Action::SetCustomTitlebar(custom));
-                        }
-                    },
-                );
-            }
-        });
+    if in_tab(Tab::Appearance) {
+        let shown = super::appearance::show(app, ui, &needle);
+        any_visible |= shown.any;
+        changed |= shown.changed;
     }
 
     // Custom build: the window's background, picked from small pictures.
@@ -3203,100 +2601,6 @@ fn start_with_computer_row(
 }
 
 /// A band's frequency the short way: 60, 170, 1K, 16K.
-/// The interface language: System first, then each language by its own name,
-/// so a reader can find theirs whatever language the app is showing.
-/// Follow system's palette for light or dark mode: Spotifast's own, or a
-/// palette file of that base.
-fn pair_picker(app: &mut App, ui: &mut egui::Ui, base: fastframe_theme::Base, name: &str) {
-    let locale = app.locale;
-    let own = match base {
-        fastframe_theme::Base::Light => ThemeChoice::Light,
-        fastframe_theme::Base::Dark => ThemeChoice::Dark,
-    }
-    .label(locale);
-    let current = app.settings.theme_pair.filename(base).map(str::to_owned);
-    let selected = current.as_deref().map_or_else(
-        || own.clone(),
-        |filename| fastframe_theme::display_name(filename).to_owned().into(),
-    );
-    let salt = match base {
-        fastframe_theme::Base::Light => "appearance_light_theme",
-        fastframe_theme::Base::Dark => "appearance_dark_theme",
-    };
-    let response = egui::ComboBox::from_id_salt(salt)
-        .selected_text(selected.as_ref())
-        .width(200.0_f32.min(ui.available_width()))
-        .show_ui(ui, |ui| {
-            if ui
-                .selectable_label(current.is_none(), own.as_ref())
-                .clicked()
-                && current.is_some()
-            {
-                app.actions.push(Action::SetPairTheme(base, None));
-            }
-            let mut themes = app.custom_themes.pair_themes(base)
-                .filter(|theme| !theme.filename.eq_ignore_ascii_case("dynamic.json"))
-                .peekable();
-            if themes.peek().is_some() {
-                ui.separator();
-            }
-            for theme in themes {
-                let chosen = current.as_deref() == Some(theme.filename.as_str());
-                if ui
-                    .selectable_label(chosen, fastframe_theme::display_name(&theme.filename))
-                    .clicked()
-                    && !chosen
-                {
-                    app.actions
-                        .push(Action::SetPairTheme(base, Some(theme.filename.clone())));
-                }
-            }
-        });
-    response.response.widget_info(|| {
-        let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, ui.is_enabled(), name);
-        info.current_text_value = Some(selected.to_string());
-        info
-    });
-}
-
-fn language_picker(app: &mut App, ui: &mut egui::Ui) {
-    let locale = app.locale;
-    let system = pgettext(locale, "language", "System");
-    let current = app.settings.language;
-    let selected = match current {
-        LanguageChoice::System => system.clone(),
-        LanguageChoice::Locale(chosen) => chosen.native_name().into(),
-    };
-    let response = egui::ComboBox::from_id_salt("interface_language")
-        .selected_text(selected.as_ref())
-        .width(200.0_f32.min(ui.available_width()))
-        // As many languages as a menu holds before it scrolls, not five.
-        .height(1000.0)
-        .show_ui(ui, |ui| {
-            let choices = std::iter::once((LanguageChoice::System, system.clone())).chain(
-                crate::i18n::LOCALES
-                    .iter()
-                    .map(|&each| (LanguageChoice::Locale(each), each.native_name().into())),
-            );
-            for (choice, label) in choices {
-                if ui
-                    .selectable_label(current == choice, label.as_ref())
-                    .clicked()
-                    && current != choice
-                {
-                    app.actions.push(Action::SetLanguage(choice));
-                }
-            }
-        });
-    let name = gettext(locale, "Language");
-    response.response.widget_info(|| {
-        let mut info =
-            egui::WidgetInfo::labeled(egui::Role::ComboBox, ui.is_enabled(), name.as_ref());
-        info.current_text_value = Some(selected.to_string());
-        info
-    });
-}
-
 fn hertz(hz: f32) -> String {
     if hz >= 1000.0 {
         format!("{}K", (hz / 1000.0).round() as u32)

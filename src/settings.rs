@@ -318,6 +318,8 @@ pub struct Settings {
     pub home: HomeSettings,
     /// Tint the interface with the colour of the playing album's art.
     pub accent_from_art: bool,
+    /// Custom build: the accent over any theme but Dynamic, or the theme's.
+    pub accent_colour: crate::accent::AccentColour,
     /// Custom build: colour the whole interface from the playing cover.
     pub art_theme: bool,
     /// Custom build: how colourful the album-art theme is, 0.0 (grey) to
@@ -542,6 +544,7 @@ impl Default for Settings {
             theme_pair: crate::theme::ThemePair::default(),
             home: HomeSettings::default(),
             accent_from_art: true,
+            accent_colour: crate::accent::AccentColour::Theme,
             art_theme: false,
             art_vibrance: 1.0,
             backdrop: crate::backdrop::Backdrop::Plain,

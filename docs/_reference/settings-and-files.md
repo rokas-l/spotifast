@@ -490,6 +490,7 @@ Settings that exist only in this build, all in `settings.json`:
 |---|---|---|
 | `art_theme` | `true` | Colour the whole app from the playing cover |
 | `art_vibrance` | `1.0` | How colourful that theme is, 0 to 2 |
+| `accent_colour` | `theme` | The accent over any theme but Dynamic: `theme` keeps the theme's own, or a colour such as `#a77bff`. Anything else reads as `theme`. A colour too close to the window is shown lighter or darker so it stays readable |
 | `backdrop` | `plain` | The background: `plain`, `gradient`, `album_cover`, `starry_night`, `sky`, `aurora`, `cursor_light`, `constellation`, `sakura`, `sakura_dusk`, `palm_beach`, `ocean_sunset`, `snowy_mountains`, `rainy_city` or `fireflies` |
 | `gradient_from` | `top_right` | Where `gradient` spreads from: a corner, `top` or `bottom` |
 | `backdrop_fps` | `30` | Frames a second for moving backgrounds, 5 to 60 |

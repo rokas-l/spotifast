@@ -3426,6 +3426,13 @@ impl App {
         None
     }
 
+    /// What a cover's colours would be once read, for tests that load none.
+    #[cfg(test)]
+    pub(crate) fn remember_art(&mut self, url: &str, art: crate::art_theme::ArtTheme, main: Color32) {
+        self.art_themes.insert(url.to_owned(), art);
+        self.accents.insert(url.to_owned(), main);
+    }
+
     /// The playing art's colours, the accent first, for the visualizer.
     pub fn now_playing_palette(&self) -> Option<&[[u8; 3]]> {
         if !self.settings.accent_from_art {
@@ -6823,6 +6830,19 @@ impl App {
             }
         } else {
             self.art_fade = None;
+            palette = self.settings.accent_colour.over(palette);
+            // A new accent alone shows at once: dragging in the colour picker
+            // would start the reveal below again every frame.
+            let recoloured = Palette {
+                accent: palette.accent,
+                accent_hover: palette.accent_hover,
+                on_accent: palette.on_accent,
+                ..self.palette
+            };
+            if self.applied_dark == Some(dark) && self.palette != palette && recoloured == palette {
+                self.palette = palette;
+                theme::apply(ctx, &self.palette);
+            }
         }
         if self.applied_dark != Some(dark) || self.palette != palette {
             // The first colours need no reveal, and the mini player's window
