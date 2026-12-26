@@ -1,0 +1,54 @@
+# This custom build's own release: a tag such as custom-0.19.0 builds the
+# Windows ZIP from that commit and publishes it with the written notes in
+# packaging/custom-release-notes/. Upstream's release workflow is not used.
+name: Custom release
+
+on:
+  push:
+    tags: ["custom-*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    if: github.repository == 'rokas-l/spotifast'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      TAG: ${{ github.ref_name }}
+      BINARY: target\release\spotifast.exe
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: The tag, the crate and the notes must agree
+        run: |
+          $crate = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+          if ($env:TAG -ne "custom-$crate") { throw "The tag is $env:TAG, but Cargo.toml says $crate" }
+          if (-not (Test-Path "packaging/custom-release-notes/$crate.md")) { throw "No written notes for $crate" }
+          "VERSION=$crate" | Out-File $env:GITHUB_ENV -Append
+      - name: Build
+        run: cargo build --release --locked --no-default-features --features soloist-native-audio
+      - name: It starts, and needs no Visual C++ runtime installed
+        run: |
+          $version = (& ".\$env:BINARY" --version | Out-String).Trim()
+          if ($version -ne "spotifast $env:VERSION") { throw "Unexpected --version output: $version" }
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path $env:BINARY)))
+          if ($text -match '(?i)(vcruntime|msvcp)140[_0-9]*\.dll') { throw "It needs $($Matches[0])" }
+      - name: Pack
+        run: |
+          New-Item -ItemType Directory dist\Spotifast | Out-Null
+          Copy-Item $env:BINARY, README.md, LICENSE, CUSTOM_BUILD.md, packaging\spotifast-portable.txt dist\Spotifast
+          Compress-Archive dist\Spotifast dist\Spotifast-Windows-x64.zip
+          $hash = (Get-FileHash dist\Spotifast-Windows-x64.zip).Hash.ToLower()
+          "$hash  Spotifast-Windows-x64.zip" | Out-File dist\checksums.txt -Encoding ascii
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:TAG dist/Spotifast-Windows-x64.zip dist/checksums.txt --repo $env:GITHUB_REPOSITORY --verify-tag --latest --title "Spotifast custom build $env:VERSION" --notes-file "packaging/custom-release-notes/$env:VERSION.md"
+          if ($LASTEXITCODE) { throw "The release was not published" }
