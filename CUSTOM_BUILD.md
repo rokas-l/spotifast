@@ -26,7 +26,9 @@ with this build here, not there.
     drawn over them. `rainy_city.ps1` and
     `drawn_scenes.ps1` there draw four of them; `scenes.py` made the others in
     Blender, with `add_sun.ps1` painting the sun into two. The app uses and needs neither.
-- **Music only** (F8): a quiet view with just the playing song.
+- **Music only** (F8): a quiet view with just the playing song. Dialogs, the
+  device picker and messages show over it. Esc closes those first, then the
+  view.
 - **22 Spotify-style EQ presets** in Settings → Equalizer.
   The ten-band fits target the six Spotify reference frequencies. The response
   between those frequencies may differ.

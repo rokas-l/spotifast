@@ -34873,11 +34873,84 @@ mod tests {
         for expected in [true, false] {
             crate::ui::music_only::toggle(&ctx);
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                assert_eq!(crate::ui::music_only::show(&mut app, ui), expected);
+                assert_eq!(crate::ui::music_only::show(&mut app, ui, false), expected);
             });
             output.textures_delta.clear();
         }
         assert_eq!(app.settings, settings);
+    }
+
+    /// Dialogs, the device picker and toasts show over Music only, and Esc
+    /// closes them before it leaves the view.
+    #[test]
+    fn music_only_shows_what_opens_over_it_and_esc_closes_that_first() {
+        let mut app = test_app("music-only-overlays");
+        app.soloist_onboarding = crate::settings::SoloistOnboarding::Complete;
+        app.auth = AuthStatus::Connected {
+            username: "listener".into(),
+        };
+        app.user = Some(User::default());
+        assert_eq!(app.soloist_view(), SoloistView::App);
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        crate::ui::music_only::toggle(&ctx);
+        let frame = |app: &mut App, key: Option<egui::Key>| {
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000.0, 760.0),
+                )),
+                ..Default::default()
+            };
+            input.events.extend(key.map(|key| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }));
+            let mut output = ctx.run_ui(input, |ui| crate::ui::show(app, ui));
+            output.textures_delta.clear();
+            app.apply_actions(&ctx);
+        };
+        let shown = |id: &str| {
+            ctx.memory(|memory| {
+                memory
+                    .areas()
+                    .visible_layer_ids()
+                    .iter()
+                    .any(|layer| layer.id == egui::Id::unique(id))
+            })
+        };
+        let active = || crate::ui::music_only::active(&ctx);
+
+        app.show_devices = true;
+        app.toast("Hello");
+        frame(&mut app, None);
+        frame(&mut app, None);
+        assert!(shown("devices-popup"), "the device picker shows");
+        assert!(shown("toasts"), "and toasts do");
+        frame(&mut app, Some(egui::Key::Escape));
+        assert!(!app.show_devices && active(), "Esc closes the picker alone");
+
+        let areas = || ctx.memory(|memory| memory.areas().visible_layer_ids().len());
+        frame(&mut app, None);
+        let before = areas();
+        app.dialog = Some(Dialog::Shortcuts);
+        frame(&mut app, None);
+        frame(&mut app, None);
+        assert!(areas() > before, "the dialog shows");
+        frame(&mut app, Some(egui::Key::Escape));
+        assert!(app.dialog.is_none() && active(), "Esc closes the dialog alone");
+        app.lyrics_fullscreen = Some(false);
+        frame(&mut app, None);
+        frame(&mut app, Some(egui::Key::Escape));
+        assert!(!active(), "with nothing over it, Esc leaves the view");
+        assert!(
+            app.lyrics_fullscreen.is_some(),
+            "the lyrics behind it wait for an Esc of their own"
+        );
+        app.backend.shutdown();
     }
 
     #[test]

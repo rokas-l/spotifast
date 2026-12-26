@@ -235,7 +235,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             app.actions.push(Action::CloseDialog);
         } else if app.show_devices {
             app.show_devices = false;
-        } else if app.lyrics_fullscreen.is_some() {
+        } else if app.lyrics_fullscreen.is_some() && !super::music_only::active(ctx) {
             app.actions.push(Action::SetLyricsFullscreen(false));
         }
     }

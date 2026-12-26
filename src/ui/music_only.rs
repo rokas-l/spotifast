@@ -2,7 +2,7 @@
 use super::{Action, App, Icon, theme, widgets};
 use egui::{Context, Id, Key, Rect, vec2};
 
-fn active(ctx: &Context) -> bool {
+pub(crate) fn active(ctx: &Context) -> bool {
     ctx.data(|d| {
         d.get_temp::<bool>(Id::unique("music-only"))
             .unwrap_or_default()
@@ -15,9 +15,11 @@ pub(crate) fn toggle(ctx: &Context) {
     ctx.request_repaint();
 }
 
-pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) -> bool {
-    let was_active = active(ui.ctx());
-    if ui.input(|i| i.key_pressed(Key::F8) || (i.key_pressed(Key::Escape) && was_active)) {
+/// `overlay` says that something was open over the view when the frame began:
+/// Esc closes that first.
+pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, overlay: bool) -> bool {
+    let leave = active(ui.ctx()) && !overlay;
+    if ui.input(|i| i.key_pressed(Key::F8) || (i.key_pressed(Key::Escape) && leave)) {
         toggle(ui.ctx());
     }
     if !active(ui.ctx()) {

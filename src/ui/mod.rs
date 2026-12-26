@@ -42,6 +42,8 @@ use crate::theme::{self, Icon};
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let ctx = &ctx;
+    // Before the shortcuts, which close the device picker on Esc at once.
+    let overlay = app.dialog.is_some() || app.show_devices || app.show_update;
     keys::handle(app, ctx);
     for path in winamp::dropped_skins(ctx) {
         app.actions.push(Action::InstallSkin(path));
@@ -98,7 +100,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ),
         );
     }
-    if music_only::show(app, ui) {
+    if music_only::show(app, ui, overlay) {
+        // The shortcuts still work here, so what they open must show.
+        modals(app, ctx);
+        update::show(app, ctx);
+        toasts(app, ctx, 20.0);
         caption_buttons(ui, &app.palette, app.locale);
         fastframe_titlebar::resize(ui);
         return;
