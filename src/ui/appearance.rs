@@ -1073,9 +1073,11 @@ fn player_bar_preview(ui: &egui::Ui, card: Rect, palette: &Palette, mode: Player
             colour,
         );
     };
-    words(cover.right() + 7.0, middle.y - 6.0, 30.0, 4.0, palette.text);
-    words(cover.right() + 7.0, middle.y + 2.5, 20.0, 3.0, palette.secondary);
     let play = pos2(middle.x + 14.0, middle.y - 7.0);
+    // The name stops short of the buttons on a narrow card.
+    let name = (play.x - 34.0 - cover.right() - 7.0).clamp(6.0, 30.0);
+    words(cover.right() + 7.0, middle.y - 6.0, name, 4.0, palette.text);
+    words(cover.right() + 7.0, middle.y + 2.5, name * 0.67, 3.0, palette.secondary);
     painter.circle_filled(play, 9.0, palette.text);
     little_triangle(&painter, play + vec2(0.8, 0.0), 8.5, palette.window);
     little_triangle(&painter, play - vec2(21.0, 0.0), -8.0, palette.secondary);
