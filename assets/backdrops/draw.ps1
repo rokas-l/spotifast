@@ -11,10 +11,10 @@ $options.GenerateInMemory = $true
 foreach ($name in 'System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Numerics.dll') { [void]$options.ReferencedAssemblies.Add($name) }
 Add-Type -Path (Get-ChildItem (Join-Path $PSScriptRoot 'draw\*.cs')).FullName -CompilerParameters $options
 New-Item -ItemType Directory -Force $Out | Out-Null
-$scenes = [ordered]@{ sakura = [Sakura]; sakura_dusk = [SakuraDusk]; palm_beach = [PalmBeach]; snowy_mountains = [SnowyMountains]; ocean_sunset = [OceanSunset]; starry_night = [NightLake+Starry]; aurora = [NightLake+Aurora]; fireflies = [Meadow]; }
+$scenes = [ordered]@{ sakura = [Sakura]; sakura_dusk = [SakuraDusk]; palm_beach = [PalmBeach]; ocean_sunset = [OceanSunset]; snowy_mountains = [SnowyMountains]; starry_night = [NightLake+Starry]; aurora = [NightLake+Aurora]; fireflies = [Meadow]; sunset_sky = [Clouds+Evening]; above_clouds = [Clouds+Moonlit]; misty_pines = [MistyPines]; rainy_city = [RainyCity]; }
 foreach ($name in $scenes.Keys) {
   if ($Only -and $name -ne $Only) { continue }
-  [Kit]::W = $Width; [Kit]::H = [int]($Width * 9 / 16); [Kit]::Passes = $(if ($Passes) { $Passes } else { 40 })
+  [Kit]::W = $Width; [Kit]::H = [int]($Width * 9 / 16); [Kit]::Passes = $(if ($Passes) { $Passes } else { 24 })
   $clock = [System.Diagnostics.Stopwatch]::StartNew()
   $scenes[$name]::Draw((Resolve-Path $Out).Path)
   '  {0:0} s' -f $clock.Elapsed.TotalSeconds

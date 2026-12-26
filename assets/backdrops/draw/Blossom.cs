@@ -73,13 +73,13 @@ public static class Blossom {
         float wob = 4.5f / (1 + r * 60); d += V(Kit.N2(seed, s * 7) + .5f * Kit.N2(seed + 9, s * 23), Kit.N2(seed + 31, s * 7) + .5f * Kit.N2(seed + 40, s * 23), Kit.N2(seed + 60, s * 7) * Kit.Ease(.02f, .002f, r)) * (wob * step); d += pull * (step * (.5f + t)); d = Vector3.Normalize(d); p += d * step;
       }
       float total = len; Wood.Tube(path, rad, r > .02f ? 22 : r > .006f ? 12 : 6, (t, a) => new Vector4(t * total, r, 0, 1), r > .006f ? .22f : .08f);
-      Bunch(path[n], d, .001f);
+      Bunch(path[n] - d * (Flower * .35f), d, .001f, .35f); // close on the tip, so that no flower seems to float beside it
       foreach (var k in kids) k();
     }
-    void Bunch(Vector3 p, Vector3 d, float r) {
+    void Bunch(Vector3 p, Vector3 d, float r, float reach = 1) {
       var o = Any(); o = Vector3.Normalize(o - d * Vector3.Dot(o, d) * .7f + To * .25f); int n = 2 + (int)R(0, 4);
       for (int k = 0; k < n; k++) {
-        var q = Vector3.Normalize(o + Any() * .75f + V(0, -Drop, 0)); float l = Flower * R(.5, 1.05); var mid = p + q * (l * .55f); var tip = p + Vector3.Normalize(q + V(0, -Drop * .8f, 0)) * l; float g = Flower * .018f;
+        var q = Vector3.Normalize(o + Any() * .75f + V(0, -Drop, 0)); float l = Flower * R(.5, 1.05) * reach; var mid = p + q * (l * .55f); var tip = p + Vector3.Normalize(q + V(0, -Drop * .8f, 0)) * l; float g = Flower * .018f;
         Stalks.Tube(new[] { p, mid, tip }, new[] { g, g * .85f, g }, 4, (t, a) => new Vector4(.33f, .24f, .12f, 1), 0);
         var face = Vector3.Normalize(Vector3.Normalize(tip - mid) + To * R(.1, .9) + Any() * .35f); bool bud = R(0, 1) < .13f; var inst = Facing(bud ? buds[(int)R(0, 3.99)] : flowers[(int)R(0, 13.99)].M, tip + face * (Flower * .11f), face, Flower * (bud ? .62f : R(.82, 1.12)));
         float pale = R(-1, 1); inst.Tint = V(1 + .03f * pale, 1 + .11f * pale, 1 + .08f * pale); Things.Add(inst); Flowers.Add(Things.Count - 1);

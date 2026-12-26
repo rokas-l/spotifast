@@ -8,7 +8,7 @@ public static class Meadow {
   static float R(double a, double b) { return Kit.R(a, b); }
   static Vector3 V(float x, float y, float z) { return new Vector3(x, y, z); }
   /// A broad-leaved tree 1 tall, grown bough by bough, with its leaves on the outer twigs.
-  static Kit.Mesh[] Broadleaf(int leaves, float spread) {
+  public static Kit.Mesh[] Broadleaf(int leaves, float spread) {
     var wood = new Kit.Mesh(BARK); var leaf = new Kit.Mesh(LEAVES); var tips = new List<Vector3>(); var heart = V(0, .60f, 0);
     Action<Vector3, Vector3, float, float, int> grow = null; grow = (at, dir, r, len, depth) => {
       int n = depth > 2 ? 9 : 6; var path = new List<Vector3>(); var rad = new List<float>(); var p = at; var d = dir; float s0 = R(0, 99); var kids = new List<Action>(); float thin = depth == 0 ? .0006f : r * .55f;
