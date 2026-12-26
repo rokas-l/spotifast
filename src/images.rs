@@ -322,11 +322,15 @@ impl ArtLoader {
     /// The colours of `url`'s cover, as [`art_palette`] reads them. Bytes
     /// that do not decode are discarded first, so the next read downloads
     /// the cover again rather than reading the same bytes.
-    pub async fn palette(&self, url: &str) -> Result<Vec<[u8; 3]>, String> {
+    /// Also answers the whole-app theme colours, read from the same decode.
+    pub async fn palette(
+        &self,
+        url: &str,
+    ) -> Result<(Vec<[u8; 3]>, crate::art_theme::ArtTheme), String> {
         let bytes = self.fetch(url).await?;
         let (art, url) = (self.clone(), url.to_string());
         tokio::task::spawn_blocking(move || {
-            let palette = art_palette(&bytes);
+            let palette = art_palette_and_theme(&bytes);
             if palette.is_err() {
                 art.discard(&url);
             }
@@ -786,10 +790,22 @@ const PALETTE_HUE_GAP: f32 = 1.0 / 12.0;
 /// give; an error when the bytes do not decode, so the cover can be
 /// downloaded again.
 pub fn art_palette(bytes: &[u8]) -> Result<Vec<[u8; 3]>, String> {
+    art_palette_and_theme(bytes).map(|(palette, _)| palette)
+}
+
+/// [`art_palette`] and the whole-app theme colours, from one decode.
+pub fn art_palette_and_theme(
+    bytes: &[u8],
+) -> Result<(Vec<[u8; 3]>, crate::art_theme::ArtTheme), String> {
     let decoded =
         decode(bytes).map_err(|error| format!("the cover's bytes do not decode: {error}"))?;
-    let Some(buckets) = art_buckets(&decoded) else {
-        return Ok(Vec::new());
+    let theme = crate::art_theme::extract(&decoded);
+    Ok((decoded_palette(&decoded), theme))
+}
+
+fn decoded_palette(decoded: &image::DynamicImage) -> Vec<[u8; 3]> {
+    let Some(buckets) = art_buckets(decoded) else {
+        return Vec::new();
     };
     let total = buckets.iter().map(|(weight, _)| weight).sum::<u64>() as f32;
     // Each bucket joins the first group whose colour it cannot be told from,
@@ -808,7 +824,7 @@ pub fn art_palette(bytes: &[u8]) -> Result<Vec<[u8; 3]>, String> {
     // interface is tinted with, and the visualizer's bass when it is a hue.
     groups[1..].sort_by_key(|(weight, _)| std::cmp::Reverse(*weight));
     let accent = groups[0].1;
-    Ok(std::iter::once(accent)
+    std::iter::once(accent)
         .chain(
             groups[1..]
                 .iter()
@@ -816,7 +832,7 @@ pub fn art_palette(bytes: &[u8]) -> Result<Vec<[u8; 3]>, String> {
                 .map(|(_, colour)| *colour),
         )
         .take(PALETTE_COLOURS)
-        .collect())
+        .collect()
 }
 
 /// Whether `rgb` shows a hue rather than a grey: saturated enough, and light
@@ -2082,7 +2098,7 @@ mod tests {
                 loader
                     .palette(&url)
                     .await
-                    .is_ok_and(|palette| !palette.is_empty())
+                    .is_ok_and(|(palette, _)| !palette.is_empty())
             );
             server.await.unwrap();
         });

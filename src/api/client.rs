@@ -608,6 +608,13 @@ impl ApiClient {
                     .map_or(Duration::from_secs(1), Duration::from_secs);
                 let text = response.text().await.unwrap_or_default();
                 if is_quota_exhausted(&text) {
+                    // Custom build: Spotify publishes no reset time; its
+                    // Retry-After is the only word on when the quota returns.
+                    log::warn!(
+                        "Spotify quota exhausted source={} retry_after={}s",
+                        self.source,
+                        wait.as_secs()
+                    );
                     return Err(ApiError::QuotaExhausted);
                 }
                 // A rejected queue append is safe to retry. Keep its place

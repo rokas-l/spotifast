@@ -341,6 +341,8 @@ fn demo_local_rows(app: &mut App) {
 
 /// Populates the offline app with cards for screenshots and UI tests.
 pub fn populate(app: &mut App) {
+    // Everything on one page, so screenshots and tests reach every section.
+    app.settings_tab = crate::ui::settings::Tab::All;
     app.soloist_onboarding = crate::settings::SoloistOnboarding::Complete;
     app.backend.set_offline(true);
     app.offline = true;
@@ -1740,6 +1742,16 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 app.actions.push(Action::SettingsChanged);
             }
             // Settings filtered down to the skin cards.
+            "settings-equalizer" | "settings-backgrounds" | "settings-playback" | "settings-appearance" => {
+                use crate::ui::settings::Tab;
+                app.open(Page::Settings);
+                app.settings_tab = match surface {
+                    "settings-equalizer" => Tab::Equalizer,
+                    "settings-backgrounds" => Tab::Backgrounds,
+                    "settings-appearance" => Tab::Appearance,
+                    _ => Tab::Playback,
+                };
+            }
             "settings-skins" => {
                 app.winamp.demo_settings_filter = Some("Mini player".into());
             }
@@ -4393,6 +4405,31 @@ mod tests {
                 "{label} is hidden when nothing matches"
             );
         }
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn settings_show_one_part_at_a_time_and_search_reaches_them_all() {
+        use crate::ui::settings::Tab;
+        let (ctx, mut app) = accessible_app("settings-tabs");
+        app.settings_tab = Tab::Backgrounds;
+        let text = settings_text(&ctx, &mut app, "");
+        assert!(text.iter().any(|label| label == "Snowy mountains"), "{text:?}");
+        assert!(!text.iter().any(|label| label == "Interface zoom"), "{text:?}");
+        let text = settings_text(&ctx, &mut app, "Interface zoom");
+        assert!(text.iter().filter(|label| *label == "Interface zoom").count() > 1, "{text:?}");
+        app.settings_tab = Tab::Equalizer;
+        app.settings.soloist_enabled = true;
+        app.soloist_audio = false;
+        app.settings.eq_on = false;
+        let text = settings_text(&ctx, &mut app, "");
+        assert!(
+            text.iter().any(|label| label.starts_with("Off. Pick a preset")),
+            "shown with a reason even when nothing can be equalized: {text:?}"
+        );
+        // Setting up a personal app lands on the part its field is in.
+        app.apply(Action::OpenPersonalAppSetup, &ctx);
+        assert_eq!(app.settings_tab, Tab::Account);
         app.backend.shutdown();
     }
 
@@ -9639,7 +9676,6 @@ mod tests {
                 "Gapless playback",
                 "Local files",
                 "Audio cache",
-                "Equalizer",
                 "MilkDrop",
                 "Player bar visualizer",
             ] {
@@ -9654,6 +9690,7 @@ mod tests {
                 "Keep music playing when the window closes",
                 "Start with your computer",
                 "Automatic update checks",
+                "Equalizer",
                 "Update automatically",
             ] {
                 let text = settings_text(&ctx, &mut app, title);
@@ -9700,12 +9737,10 @@ mod tests {
         app.soloist_audio = true;
         for title in ["Equalizer", "MilkDrop", "Player bar visualizer"] {
             let text = settings_text(&ctx, &mut app, title);
-            // Windows can observe the owned process but cannot apply EQ to
-            // its audible output. Keep the visualizers without promising EQ.
-            let supported = title != "Equalizer" || !cfg!(target_os = "windows");
-            assert_eq!(
+            // The equalizer is always there to set up; its status line says
+            // whether it is reaching the sound.
+            assert!(
                 text.iter().filter(|label| *label == title).count() > 1,
-                supported,
                 "{title}: {text:?}"
             );
         }

@@ -25,6 +25,9 @@ struct Audio {
     resampler: Option<crate::resample::Resampler>,
     rate: u32,
     process_output: bool,
+    /// Windows captures after Soloist's volume, so a rerouted Windows output
+    /// is equalized but never turned down a second time.
+    captured_after_volume: bool,
 }
 impl Audio {
     fn new(
@@ -33,18 +36,24 @@ impl Audio {
         process_output: bool,
     ) -> Self {
         Self {
-            eq: crate::eq::Processor::new(shared.clone()),
+            eq: crate::eq::Processor::new(shared.clone()).blending(),
             shared,
             tap,
             limiter: crate::limiter::Limiter::new(44_100.0),
             resampler: None,
             rate: 44_100,
             process_output,
+            captured_after_volume: false,
         }
+    }
+    /// The Windows route: observe until the output is rerouted, then shape it.
+    fn rerouted(&mut self, on: bool) {
+        self.process_output = on;
+        self.reset(self.rate);
     }
     fn reset(&mut self, rate: u32) {
         self.rate = rate;
-        self.eq = crate::eq::Processor::at_rate(self.shared.clone(), rate);
+        self.eq = crate::eq::Processor::at_rate(self.shared.clone(), rate).blending();
         self.limiter = crate::limiter::Limiter::new(f64::from(rate));
         self.resampler = crate::resample::Resampler::new(rate, 44_100, 2);
         self.tap.clear();
@@ -67,7 +76,7 @@ impl Audio {
         // Windows captures after Soloist's volume, so the tap undoes it and
         // the visualizers see the same pre-volume signal as on Mac.
         let source = soloist_gain(volume);
-        let tap_gain = if self.process_output {
+        let tap_gain = if self.process_output && !self.captured_after_volume {
             1.0
         } else if source > 0.0 {
             (1.0 / source) as f32
@@ -91,7 +100,12 @@ impl Audio {
             self.limiter.process(&mut output, 1.0);
             // Apply volume after the tap and limiter, including held audio.
             // Cubic gain matches the built-in player and PipeWire route.
-            let gain = (f64::from(volume.min(100)) / 100.0).powi(3);
+            // A Windows capture already carries Soloist's own volume.
+            let gain = if self.captured_after_volume {
+                1.0
+            } else {
+                (f64::from(volume.min(100)) / 100.0).powi(3)
+            };
             for (sample, output) in samples.iter_mut().zip(output) {
                 *sample = (output * gain) as f32;
             }
@@ -161,6 +175,20 @@ mod adapter {
             3 => {
                 context.state.fail("native capture stopped");
             }
+            // Windows: Soloist now plays on a spare output, and Spotifast's
+            // equalized copy is the one heard (4), or no longer (5).
+            4 | 5 => {
+                let audio = unsafe { &mut *context.audio.get() };
+                audio.rerouted(event == 4);
+                context
+                    .state
+                    .processing
+                    .store(event == 4, Ordering::Release);
+                log::info!(
+                    "Soloist equalizer route {}",
+                    if event == 4 { "on" } else { "off" }
+                );
+            }
             _ => {}
         }
     }
@@ -184,13 +212,17 @@ mod adapter {
             }
             if worker.stop.load(Ordering::Acquire) { return; }
             let mut context = Context {
-                audio: UnsafeCell::new(Audio::new(config.eq, config.tap, cfg!(target_os = "macos"))),
+                audio: UnsafeCell::new(Audio {
+                    captured_after_volume: cfg!(target_os = "windows"),
+                    ..Audio::new(config.eq, config.tap, cfg!(target_os = "macos"))
+                }),
                 state: worker.clone(),
             };
             // SAFETY: Context stays alive until every native callback ends.
             let status = unsafe { spotifast_soloist_audio(worker.child.load(Ordering::Acquire),
                 (&mut context as *mut Context).cast(), control, process, event) };
             worker.routed.store(false, Ordering::Release);
+            worker.processing.store(false, Ordering::Release);
             // Errors before the Mac source is muted, and all Windows capture
             // errors, leave ordinary Soloist playback alone. The muted Mac
             // failure path sends event 3 and waits for child shutdown instead.
@@ -205,6 +237,23 @@ mod adapter {
 }
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(super) use adapter::open;
+
+/// Windows: the output Spotifast's equalized copy of Soloist plays on, by the
+/// endpoint id the devices menu saves; `None` or an older build's saved name
+/// plays on the system default.
+#[cfg(target_os = "windows")]
+pub(super) fn set_output(device: Option<&str>) {
+    unsafe extern "C" {
+        fn spotifast_soloist_output(id: *const u16, length: usize);
+    }
+    let id: Vec<u16> = device
+        .filter(|id| id.starts_with('{'))
+        .unwrap_or_default()
+        .encode_utf16()
+        .collect();
+    // SAFETY: the native side copies the id before returning.
+    unsafe { spotifast_soloist_output(id.as_ptr(), id.len()) };
+}
 
 #[cfg(test)]
 mod tests {
@@ -293,6 +342,43 @@ mod tests {
         audio.process(&mut samples, 44_100, 0);
         assert!(samples.iter().all(|v| *v == 0.1));
         assert!(tap.window(100, 0).iter().all(|v| *v == 0.0));
+    }
+    #[test]
+    fn a_rerouted_windows_capture_is_equalized_but_not_turned_down_twice() {
+        let eq = crate::eq::shared();
+        {
+            let mut settings = eq.lock().unwrap();
+            settings.on = true;
+            settings.preamp_db = 6.0;
+        }
+        let boost = 10_f32.powf(6.0 / 20.0);
+        let tap = crate::vis::AudioTap::new();
+        let mut audio = Audio {
+            captured_after_volume: true,
+            ..Audio::new(eq, tap.clone(), false)
+        };
+        // Observing only: the heard signal is left alone.
+        let mut samples = vec![0.05; 4410];
+        audio.process(&mut samples, 44_100, 100);
+        assert!(samples.iter().all(|v| *v == 0.05));
+        audio.rerouted(true);
+        for volume in [100, 50] {
+            let heard = 0.05 * soloist_gain(volume) as f32;
+            let mut samples = vec![heard; 4410];
+            audio.process(&mut samples, 44_100, volume);
+            let last = samples[samples.len() - 1];
+            assert!((last - heard * boost).abs() < 0.0001, "{volume}%: {last}");
+            assert!(
+                tap.window(100, 0)
+                    .iter()
+                    .all(|v| (*v - 0.05 * boost).abs() < 0.0001),
+                "the visualizers see the equalized signal before volume at {volume}%"
+            );
+        }
+        audio.rerouted(false);
+        let mut samples = vec![0.05; 4410];
+        audio.process(&mut samples, 44_100, 100);
+        assert!(samples.iter().all(|v| *v == 0.05));
     }
     #[test]
     fn pause_and_format_changes_clear_old_audio() {

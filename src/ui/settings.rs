@@ -458,6 +458,152 @@ pub(super) fn spotify_access_control(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// Custom build: the parts Settings is split into. A search looks through
+/// all of them whichever is open.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Playback,
+    Equalizer,
+    Appearance,
+    Backgrounds,
+    MiniPlayer,
+    Account,
+    App,
+    /// One long page of everything.
+    All,
+}
+
+impl Tab {
+    const ALL: [(Self, &'static str); 8] = [
+        (Self::Playback, "Playback"),
+        (Self::Equalizer, "Equalizer"),
+        (Self::Appearance, "Appearance"),
+        (Self::Backgrounds, "Backgrounds"),
+        (Self::MiniPlayer, "Mini player"),
+        (Self::Account, "Account"),
+        (Self::App, "App"),
+        (Self::All, "Show all"),
+    ];
+}
+
+/// A gain dropped this close to 0 dB means 0 dB: by hand it is hard to hit.
+fn snap_flat(db: f32) -> f32 {
+    if db.abs() < 0.5 { 0.0 } else { db }
+}
+
+/// Moving a band is asking to hear it.
+fn turn_eq_on(app: &mut App) {
+    if !app.settings.eq_on {
+        app.actions.push(Action::ToggleEq);
+    }
+}
+
+/// Whether the equalizer is reaching the sound at the moment, in words.
+fn equalizer_status(app: &App, processing: bool) -> &'static str {
+    let playing_here = app.now_playing().is_some_and(|now| now.local && now.playing);
+    if !app.settings.eq_on {
+        "Off. Pick a preset or move a band and it turns on."
+    } else if processing && (playing_here || !app.settings.soloist_enabled) {
+        "On, and shaping the music playing on this computer."
+    } else if !playing_here {
+        "On. You'll hear it when music plays on this computer; it can't change your phone or other speakers."
+    } else if cfg!(target_os = "windows") {
+        "On, but not reaching the music yet. Give it a few seconds; if this stays, it needs a spare silent output such as Voicemeeter's."
+    } else {
+        "On, but it can't reach this player's sound."
+    }
+}
+
+/// A card for each background: a small still of it over its name. Returns
+/// the one clicked.
+fn backdrop_picker(app: &mut App, ui: &mut egui::Ui) -> Option<crate::backdrop::Backdrop> {
+    use crate::backdrop::Backdrop;
+    const GAP: f32 = 12.0;
+    let palette = app.palette;
+    let colours = super::backdrop_colours(app, ui.ctx());
+    let cover = app.now_playing().and_then(|now| now.art_small.or(now.art_url));
+    let columns = ((ui.available_width() + GAP) / (150.0 + GAP)).floor().max(1.0);
+    let width = ((ui.available_width() - GAP * (columns - 1.0)) / columns).floor();
+    let picture = vec2(width, (width * 0.58).round());
+    let mut picked = None;
+    for row in Backdrop::ALL.chunks(columns as usize) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            for backdrop in row {
+                let backdrop = *backdrop;
+                let selected = app.settings.backdrop == backdrop;
+                let (rect, response) =
+                    ui.allocate_exact_size(picture + vec2(0.0, 40.0), egui::Sense::click());
+                response.widget_info(|| {
+                    let mut info = egui::WidgetInfo::labeled(
+                        egui::Role::RadioButton,
+                        ui.is_enabled(),
+                        backdrop.name(),
+                    );
+                    info.selected = Some(selected);
+                    info
+                });
+                if ui.is_rect_visible(rect) {
+                    let card = egui::Rect::from_min_size(rect.min, picture);
+                    crate::backdrop::preview(ui, card, backdrop, app.settings.gradient_from, colours);
+                    if backdrop == Backdrop::AlbumCover {
+                        widgets::paint_cover(
+                            ui,
+                            &palette,
+                            cover.as_deref(),
+                            crate::backdrop::cover_rect(card),
+                            3.0,
+                            Icon::Music,
+                            Some(app.backend.art()),
+                        );
+                    }
+                    let lit = response.hovered() || response.has_focus();
+                    let (line, colour) = if selected {
+                        (2.5, palette.accent)
+                    } else if lit {
+                        (1.5, palette.text)
+                    } else {
+                        (1.0, palette.outline)
+                    };
+                    ui.painter().rect_stroke(
+                        card,
+                        CornerRadius::ZERO,
+                        Stroke::new(line, colour),
+                        egui::StrokeKind::Outside,
+                    );
+                    ui.painter().text(
+                        card.left_bottom() + vec2(0.0, 6.0),
+                        egui::Align2::LEFT_TOP,
+                        backdrop.name(),
+                        theme::medium(13.0),
+                        if selected { palette.accent } else { palette.text },
+                    );
+                    let kind = if backdrop.interactive() {
+                        "Follows your mouse"
+                    } else if backdrop.animated() {
+                        "Moving"
+                    } else {
+                        "Still"
+                    };
+                    ui.painter().text(
+                        card.left_bottom() + vec2(0.0, 23.0),
+                        egui::Align2::LEFT_TOP,
+                        kind,
+                        theme::regular(11.0),
+                        palette.secondary,
+                    );
+                }
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !selected {
+                    picked = Some(backdrop);
+                }
+            }
+        });
+        ui.add_space(6.0);
+    }
+    picked
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let locale = app.locale;
@@ -498,6 +644,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .unwrap_or(false);
     let mut changed = false;
     let mut any_visible = false;
+    // Custom build: one part at a time, or all of them while searching.
+    if needle.is_empty() {
+        ui.add_space(6.0);
+        if let Some(tab) = widgets::wrapped_chips(ui, &palette, &Tab::ALL, app.settings_tab) {
+            app.settings_tab = tab;
+            app.restore_scroll = Some((super::Page::Settings.encode(), 0.0));
+        }
+    }
+    let tab = app.settings_tab;
+    let searching = !needle.is_empty();
+    let in_tab = |part: Tab| searching || tab == Tab::All || tab == part;
     let soloist = gettext(locale, "Spotify Soloist");
     let soloist_rows = super::soloist::rows(app);
     let soloist_keywords = row_matches(
@@ -505,7 +662,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         &soloist,
         &gettext(locale, "Playback lossless setup key download updates"),
     );
-    if soloist_keywords || section_matches(&needle, &soloist, &soloist_rows) {
+    if in_tab(Tab::Playback)
+        && (soloist_keywords || section_matches(&needle, &soloist, &soloist_rows))
+    {
         any_visible = true;
         // A word only the section knows shows it whole.
         let rows_needle = if soloist_keywords {
@@ -580,7 +739,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .when(!in_use && wanted.is_some()),
         RowText::new(sign_out.clone(), account.clone()),
     ];
-    if section_matches(&needle, &account, &account_rows) {
+    if in_tab(Tab::Account) && section_matches(&needle, &account, &account_rows) {
         any_visible = true;
         section(ui, &palette, &account, |ui| {
             if row_matches(&needle, &format!("{sign_out} {account}"), "") {
@@ -851,7 +1010,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     for index in [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 12] {
         playback_rows[index].available &= built_in;
     }
-    if section_matches(&needle, &playback, &playback_rows) {
+    if in_tab(Tab::Playback) && section_matches(&needle, &playback, &playback_rows) {
         any_visible = true;
         section(ui, &palette, &playback, |ui| {
             filtered_row(ui, &palette, &needle, &playback, &playback_rows[0], |ui| {
@@ -1321,11 +1480,22 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ),
         pair_row(fastframe_theme::Base::Light),
         pair_row(fastframe_theme::Base::Dark),
+        RowText::new(
+            "Theme from album art".to_string(),
+            "Colour the whole app from the playing song's cover, with a gradient at the top of each page."
+                .to_string(),
+        ),
+        RowText::new(
+            "Album art vibrance".to_string(),
+            "How colourful the album art theme is. 0% is grey, 100% the default, 200% as bold as it goes."
+                .to_string(),
+        )
+        .when(app.settings.art_theme),
     ];
     for index in [8, 9, 10] {
         appearance_rows[index].available &= visualizers;
     }
-    if section_matches(&needle, &appearance, &appearance_rows) {
+    if in_tab(Tab::Appearance) && section_matches(&needle, &appearance, &appearance_rows) {
         any_visible = true;
         section(ui, &palette, &appearance, |ui| {
             // Wide enough for the theme's two buttons side by side.
@@ -1457,6 +1627,44 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     )
                     .changed()
                     {
+                        changed = true;
+                    }
+                },
+            );
+            filtered_row(
+                ui,
+                &palette,
+                &needle,
+                &appearance,
+                &appearance_rows[13],
+                |ui| {
+                    let title = appearance_rows[13].title.clone();
+                    if widgets::switch(ui, &palette, &title, &mut app.settings.art_theme)
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                },
+            );
+            filtered_row(
+                ui,
+                &palette,
+                &needle,
+                &appearance,
+                &appearance_rows[14],
+                |ui| {
+                    let mut percent = (app.settings.art_vibrance * 100.0).round() as u32;
+                    if setting_slider(
+                        ui,
+                        &palette,
+                        &mut percent,
+                        0..=200,
+                        |slider| slider.step_by(5.0),
+                        |value| value.speed(1.0).suffix("%"),
+                    )
+                    .changed()
+                    {
+                        app.settings.art_vibrance = percent as f32 / 100.0;
                         changed = true;
                     }
                 },
@@ -1661,6 +1869,103 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         });
     }
 
+    // Custom build: the window's background, picked from small pictures.
+    let backgrounds = "Backgrounds".to_string();
+    let background_rows = [
+        RowText::new(
+            "Background".to_string(),
+            "What is drawn behind the whole window. Still ones cost nothing; the moving ones stop while Spotifast is covered or minimized.".to_string(),
+        ),
+        RowText::new(
+            "Gradient from".to_string(),
+            "Where the cover gradient spreads from.".to_string(),
+        )
+        .when(app.settings.backdrop == crate::backdrop::Backdrop::Gradient),
+        RowText::new(
+            "Dim background".to_string(),
+            "Darken the background so text stands out more.".to_string(),
+        )
+        .when(app.settings.backdrop != crate::backdrop::Backdrop::Plain),
+        RowText::new(
+            "Background FPS".to_string(),
+            "How often the background moves; half that behind other windows. Lower uses less CPU and GPU.".to_string(),
+        )
+        .when(app.settings.backdrop.animated()),
+        RowText::new(
+            "Background quality".to_string(),
+            "Fewer stars, flakes and leaves, and simpler glows, use less CPU and GPU.".to_string(),
+        )
+        .when(app.settings.backdrop.animated()),
+    ];
+    if in_tab(Tab::Backgrounds) && section_matches(&needle, &backgrounds, &background_rows) {
+        any_visible = true;
+        section(ui, &palette, &backgrounds, |ui| {
+            if background_rows[0].matches(&needle, &backgrounds) {
+                widgets::setting_note(
+                    ui,
+                    &palette,
+                    &background_rows[0].title,
+                    &background_rows[0].description,
+                );
+                if let Some(choice) = backdrop_picker(app, ui) {
+                    app.settings.backdrop = choice;
+                    changed = true;
+                }
+                ui.add_space(14.0);
+            }
+            filtered_row(ui, &palette, &needle, &backgrounds, &background_rows[1], |ui| {
+                use crate::backdrop::GradientFrom;
+                let options: Vec<(GradientFrom, &str)> =
+                    GradientFrom::ALL.iter().map(|g| (*g, g.name())).collect();
+                if let Some(choice) =
+                    widgets::wrapped_chips(ui, &palette, &options, app.settings.gradient_from)
+                {
+                    app.settings.gradient_from = choice;
+                    changed = true;
+                }
+            });
+            filtered_row(ui, &palette, &needle, &backgrounds, &background_rows[2], |ui| {
+                if setting_slider(
+                    ui,
+                    &palette,
+                    &mut app.settings.backdrop_dim,
+                    0..=80,
+                    |slider| slider.step_by(5.0),
+                    |value| value.speed(1.0).suffix("%"),
+                )
+                .changed()
+                {
+                    changed = true;
+                }
+            });
+            filtered_row(ui, &palette, &needle, &backgrounds, &background_rows[3], |ui| {
+                if setting_slider(
+                    ui,
+                    &palette,
+                    &mut app.settings.backdrop_fps,
+                    5..=60,
+                    |slider| slider.step_by(5.0),
+                    |value| value.speed(1.0).suffix(" fps"),
+                )
+                .changed()
+                {
+                    changed = true;
+                }
+            });
+            filtered_row(ui, &palette, &needle, &backgrounds, &background_rows[4], |ui| {
+                use crate::backdrop::Quality;
+                let options: Vec<(Quality, &str)> =
+                    Quality::ALL.iter().map(|q| (*q, q.name())).collect();
+                if let Some(choice) =
+                    widgets::wrapped_chips(ui, &palette, &options, app.settings.backdrop_quality)
+                {
+                    app.settings.backdrop_quality = choice;
+                    changed = true;
+                }
+            });
+        });
+    }
+
     let proxy = gettext(locale, "Proxy");
     let proxy_rows = [RowText::new(
         gettext(locale, "Mode, host, port, username and password"),
@@ -1669,7 +1974,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             "Off, System, HTTP or SOCKS5 proxy for network requests.",
         ),
     )];
-    if section_matches(&needle, &proxy, &proxy_rows) {
+    if in_tab(Tab::Account) && section_matches(&needle, &proxy, &proxy_rows) {
         any_visible = true;
         ui.push_id("proxy-settings", |ui| {
     section(ui, &palette, &proxy, |ui| {
@@ -1840,7 +2145,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ),
         ),
     ];
-    if section_matches(&needle, &mini_player, &mini_rows) {
+    if in_tab(Tab::MiniPlayer) && section_matches(&needle, &mini_player, &mini_rows) {
         any_visible = true;
         section(ui, &palette, &mini_player, |ui| {
             filtered_row(ui, &palette, &needle, &mini_player, &mini_rows[0], |ui| {
@@ -2139,7 +2444,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 .join(" "),
         ),
     ];
-    if visualizers && section_matches(&needle, "MilkDrop", &milkdrop_rows) {
+    if in_tab(Tab::MiniPlayer) && visualizers && section_matches(&needle, "MilkDrop", &milkdrop_rows) {
         any_visible = true;
         section(ui, &palette, "MilkDrop", |ui| {
             filtered_row(ui, &palette, &needle, "MilkDrop", &milkdrop_rows[0], |ui| {
@@ -2272,7 +2577,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 .join(" "),
         ),
     ];
-    if audio_processing && section_matches(&needle, &equalizer, &equalizer_rows) {
+    if in_tab(Tab::Equalizer) && section_matches(&needle, &equalizer, &equalizer_rows) {
         any_visible = true;
         section(ui, &palette, &equalizer, |ui| {
             filtered_row(
@@ -2288,6 +2593,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     }
                 },
             );
+            if equalizer_rows[0].matches(&needle, &equalizer) {
+                theme::text(
+                    ui,
+                    equalizer_status(app, audio_processing),
+                    theme::medium(13.0),
+                    if app.settings.eq_on { palette.accent } else { palette.secondary },
+                );
+                ui.add_space(12.0);
+            }
             // The built-in presets, then the ones saved here (#702), which
             // carry their preamp too and are the current one when both match.
             let built_in = crate::eq::PRESETS.len();
@@ -2312,7 +2626,26 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 .unwrap_or(usize::MAX);
             let eq_extra_visible = equalizer_rows[1].matches(&needle, &equalizer);
             if eq_extra_visible {
-                if let Some(picked) = widgets::wrapped_chips(ui, &palette, &names, current) {
+                // The everyday presets and your own first; Winamp's, which push
+                // much harder, behind a button.
+                let winamp = 1..crate::eq::WINAMP_PRESET_COUNT;
+                let more_id = egui::Id::unique("settings-eq-more-presets");
+                let mut more = searching
+                    || winamp.contains(&current)
+                    || ui.data(|data| data.get_temp::<bool>(more_id)).unwrap_or(false);
+                let (classic, everyday): (Vec<_>, Vec<_>) =
+                    names.iter().copied().partition(|(index, _)| winamp.contains(index));
+                let mut choice = widgets::wrapped_chips(ui, &palette, &everyday, current);
+                ui.add_space(8.0);
+                if more {
+                    choice = choice.or(widgets::wrapped_chips(ui, &palette, &classic, current));
+                } else if theme::soft_button(ui, &palette, Some(Icon::Plus), "More presets", false)
+                    .clicked()
+                {
+                    more = true;
+                    ui.data_mut(|data| data.insert_temp(more_id, more));
+                }
+                if let Some(picked) = choice {
                     app.actions.push(match picked.checked_sub(built_in) {
                         Some(user) => Action::ApplyUserEqPreset(user_presets[user].name.clone()),
                         None => Action::ApplyEqPreset(picked),
@@ -2325,7 +2658,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     current_user.map(|index| user_presets[index].name.as_str()),
                 );
                 ui.add_space(10.0);
-                eq_curve(ui, &palette, &crate::app::eq_settings(&app.settings));
+                if let Some((band, gain)) =
+                    eq_curve(ui, &palette, &crate::app::eq_settings(&app.settings))
+                {
+                    turn_eq_on(app);
+                    app.actions.push(Action::SetEqBand(band, gain));
+                }
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 14.0;
@@ -2339,11 +2677,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         &mut preamp,
                         on,
                     ) {
+                        turn_eq_on(app);
                         app.actions.push(Action::SetEqPreamp(preamp));
                     }
                     for (band, hz) in crate::eq::BANDS.iter().enumerate() {
                         let mut gain = app.settings.eq_bands_db[band];
                         if eq_slider(ui, &palette, &hertz(*hz), &mut gain, on) {
+                            turn_eq_on(app);
                             app.actions.push(Action::SetEqBand(band, gain));
                         }
                     }
@@ -2386,7 +2726,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ),
         ),
     ];
-    if section_matches(&needle, &storage, &storage_rows) {
+    if in_tab(Tab::App) && section_matches(&needle, &storage, &storage_rows) {
         any_visible = true;
         app.storage_usage.update(&app.dirs, ui.ctx());
         for (row, size) in storage_rows.iter_mut().zip(app.storage_usage.sizes) {
@@ -2463,7 +2803,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ),
         ),
     ];
-    if section_matches(&needle, &updates, &update_rows) {
+    if in_tab(Tab::App) && section_matches(&needle, &updates, &update_rows) {
         any_visible = true;
         section(ui, &palette, &updates, |ui| {
             filtered_row(ui, &palette, &needle, &updates, &update_rows[0], |ui| {
@@ -2513,7 +2853,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             format!("{keyboard_shortcuts} {source_code}"),
         ),
     ];
-    if section_matches(&needle, &about, &about_rows) {
+    if in_tab(Tab::App) && section_matches(&needle, &about, &about_rows) {
         any_visible = true;
         section(ui, &palette, &about, |ui| {
             ui.horizontal(|ui| {
@@ -2825,7 +3165,7 @@ fn eq_slider(ui: &mut egui::Ui, palette: &Palette, label: &str, value: &mut f32,
             && let Some(pos) = response.interact_pointer_pos()
         {
             let db = (track.bottom() - pos.y) / track.height() * 2.0 * range - range;
-            let db = (db.clamp(-range, range) * 10.0).round() / 10.0;
+            let db = snap_flat((db.clamp(-range, range) * 10.0).round() / 10.0);
             if db != *value {
                 *value = db;
                 changed = true;
@@ -2864,51 +3204,108 @@ fn eq_slider(ui: &mut egui::Ui, palette: &Palette, label: &str, value: &mut f32,
     .inner
 }
 
-/// The equalizer's response over the audible range, the bands marked on
-/// it: the shape says what a row of numbers cannot.
-fn eq_curve(ui: &mut egui::Ui, palette: &Palette, settings: &crate::eq::EqSettings) {
+/// The equalizer's response over the audible range, as in Spotify's own
+/// settings: drag a band's point up or down to set it, double-click it to
+/// flatten it. Returns the band and gain the pointer set this frame.
+fn eq_curve(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    settings: &crate::eq::EqSettings,
+) -> Option<(usize, f32)> {
     use egui::{Shape, Stroke, pos2, vec2};
+    let range = crate::eq::RANGE_DB;
     let width = ui.available_width().min(720.0);
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 120.0), egui::Sense::hover());
-    let painter = ui.painter();
-    painter.rect_filled(rect, theme::RADIUS as f32, palette.surface);
-    let plot = rect.shrink2(vec2(10.0, 12.0));
+    let sense = egui::Sense::click_and_drag();
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 160.0), sense);
+    let plot = rect.shrink2(vec2(18.0, 18.0));
     let (low, high) = (20f32.log10(), 20_000f32.log10());
     let x_of = |hz: f32| plot.left() + (hz.log10() - low) / (high - low) * plot.width();
-    let y_of = |db: f32| {
-        plot.center().y
-            - db.clamp(-crate::eq::RANGE_DB, crate::eq::RANGE_DB) / crate::eq::RANGE_DB
-                * plot.height()
-                / 2.0
+    let y_of = |db: f32| plot.center().y - db.clamp(-range, range) / range * plot.height() / 2.0;
+    let db_of = |y: f32| ((plot.center().y - y) / (plot.height() / 2.0) * range).clamp(-range, range);
+    let nearest = |x: f32| {
+        crate::eq::BANDS
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| (x_of(**a) - x).abs().total_cmp(&(x_of(**b) - x).abs()))
+            .map_or(0, |(band, _)| band)
     };
+    // The band a drag took hold of keeps it until the button is let go, even
+    // when the pointer wanders nearer a neighbour.
+    let held_id = response.id.with("band");
+    let held: Option<usize> = ui.data(|data| data.get_temp(held_id));
+    let pointer = response.interact_pointer_pos().or(response.hover_pos());
+    let active = pointer.map(|pos| held.unwrap_or_else(|| nearest(pos.x)));
+    let mut change = None;
+    if let (Some(band), Some(pos)) = (active, response.interact_pointer_pos()) {
+        ui.data_mut(|data| data.insert_temp(held_id, band));
+        if response.double_clicked() {
+            change = Some((band, 0.0));
+        } else if response.dragged() || response.clicked() {
+            let gain =
+                snap_flat(((db_of(pos.y) - settings.preamp_db).clamp(-range, range) * 10.0).round() / 10.0);
+            if gain != settings.bands_db[band] {
+                change = Some((band, gain));
+            }
+        }
+    }
+    if !response.is_pointer_button_down_on() {
+        ui.data_mut(|data| data.remove::<usize>(held_id));
+    }
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+    }
+    let mut shown = *settings;
+    if let Some((band, gain)) = change {
+        shown.bands_db[band] = gain;
+    }
+    let painter = ui.painter();
+    painter.rect_filled(rect, theme::RADIUS as f32, palette.surface);
     for db in [-12.0, -6.0, 0.0, 6.0, 12.0] {
-        let color = if db == 0.0 {
-            palette.dim
-        } else {
-            palette.outline
-        };
+        let color = if db == 0.0 { palette.dim } else { palette.outline };
         painter.hline(plot.x_range(), y_of(db), Stroke::new(1.0, color));
     }
     for hz in crate::eq::BANDS {
         painter.vline(x_of(hz), plot.y_range(), Stroke::new(1.0, palette.outline));
     }
-    let curve = settings.curve();
-    let points: Vec<egui::Pos2> = (0..=240)
+    let curve = shown.curve();
+    let line: Vec<egui::Pos2> = (0..=240)
         .map(|step| {
             let t = step as f32 / 240.0;
             let hz = 10f32.powf(low + t * (high - low));
             pos2(plot.left() + t * plot.width(), y_of(curve.db_at(hz)))
         })
         .collect();
-    let color = if settings.on {
-        palette.accent
-    } else {
-        palette.dim
-    };
-    painter.add(Shape::line(points, Stroke::new(2.0, color)));
-    for (hz, db) in crate::eq::BANDS.iter().zip(settings.bands_db) {
-        painter.circle_filled(pos2(x_of(*hz), y_of(db + settings.preamp_db)), 3.0, color);
+    let color = if shown.on { palette.accent } else { palette.dim };
+    // A soft fill under the curve, down to 0 dB, as Spotify draws it.
+    let zero = y_of(0.0);
+    let mut fill = Vec::with_capacity(line.len() * 2);
+    for pair in line.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        fill.push(Shape::convex_polygon(
+            vec![a, b, pos2(b.x, zero), pos2(a.x, zero)],
+            color.gamma_multiply(0.18),
+            Stroke::NONE,
+        ));
     }
+    painter.extend(fill);
+    painter.add(Shape::line(line, Stroke::new(2.5, color)));
+    for (band, (hz, db)) in crate::eq::BANDS.iter().zip(shown.bands_db).enumerate() {
+        let at = pos2(x_of(*hz), y_of(db + shown.preamp_db));
+        let lit = active == Some(band) && shown.on;
+        painter.circle_filled(at, if lit { 8.0 } else { 5.5 }, palette.text);
+        painter.circle_filled(at, if lit { 5.0 } else { 3.5 }, color);
+        if lit {
+            let above = at.y - plot.top() > 26.0;
+            painter.text(
+                pos2(at.x, if above { at.y - 14.0 } else { at.y + 14.0 }),
+                if above { egui::Align2::CENTER_BOTTOM } else { egui::Align2::CENTER_TOP },
+                format!("{} Hz  {:+.1} dB", hertz(*hz), db),
+                theme::medium(11.5),
+                palette.text,
+            );
+        }
+    }
+    change
 }
 
 #[cfg(test)]

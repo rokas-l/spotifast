@@ -477,6 +477,24 @@ so attach `spotifast.1.log` too when there is one from the same run. A log
 over 100 MiB that an older version left is deleted when Spotifast starts.
 After a crash, attach `panic.log` too.
 
+## This custom build
+
+Settings that exist only in this build, all in `settings.json`:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `art_theme` | `true` | Colour the whole app from the playing cover |
+| `art_vibrance` | `1.0` | How colourful that theme is, 0 to 2 |
+| `backdrop` | `plain` | The background: `plain`, `gradient`, `album_cover`, `starry_night`, `sky`, `aurora`, `cursor_light`, `constellation`, `sakura`, `sakura_dusk`, `palm_beach`, `ocean_sunset`, `snowy_mountains`, `rainy_city` or `fireflies` |
+| `gradient_from` | `top_right` | Where `gradient` spreads from: a corner, `top` or `bottom` |
+| `backdrop_fps` | `30` | Frames a second for moving backgrounds, 5 to 60 |
+| `backdrop_quality` | `medium` | Their detail: `low`, `medium` or `high` |
+| `backdrop_dim` | `0` | How much darker the background is drawn, 0 to 80 percent |
+
+Demo mode also takes `settings-playback`, `settings-equalizer`,
+`settings-appearance` and `settings-backgrounds` in `--demo-show`, each opening
+that part of Settings.
+
 ## Demo mode
 
 Builds made with `cargo build --features demo` accept `--demo`, which loads

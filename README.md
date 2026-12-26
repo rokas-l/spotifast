@@ -19,6 +19,13 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-1ed760" alt="MIT license"></a>
 </p>
 
+> **This is a custom build**, based on [crmne/spotifast](https://github.com/crmne/spotifast) 0.18.0
+> and not affiliated with it. It adds themes from album art, still and moving
+> backgrounds, an equalizer for Soloist on Windows, and settings split into
+> parts. See [CUSTOM_BUILD.md](CUSTOM_BUILD.md) for what differs and how to build
+> it. The downloads and website linked below are the official app, without these
+> additions.
+
 Spotifast is a Spotify client written in Rust with
 [egui](https://www.egui.rs) and [fastframe](https://fastframe.dev), the
 framework behind a family of native desktop apps. It plays music through

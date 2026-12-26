@@ -128,6 +128,9 @@ impl OutputVolume {
 struct State {
     child: AtomicU32,
     routed: AtomicBool,
+    /// Windows: Soloist plays on a spare output and Spotifast's equalized
+    /// copy is the one heard.
+    processing: AtomicBool,
     stop: AtomicBool,
     failed: AtomicBool,
     /// Why the route failed, for the log and for nothing else.
@@ -154,6 +157,7 @@ impl State {
         Self {
             child: AtomicU32::new(0),
             routed: AtomicBool::new(false),
+            processing: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             failed: AtomicBool::new(false),
             fault: Mutex::new(None),
@@ -201,6 +205,15 @@ impl Drop for Bridge {
         self.state.stop.store(true, Ordering::Release);
     }
 }
+/// Windows: where Spotifast plays Soloist's equalized sound, the output saved
+/// in `audio_device`. Elsewhere nothing to do.
+pub fn set_windows_output(device: Option<&str>) {
+    #[cfg(all(feature = "soloist-native-audio", target_os = "windows"))]
+    native::set_output(device);
+    #[cfg(not(all(feature = "soloist-native-audio", target_os = "windows")))]
+    let _ = device;
+}
+
 impl Bridge {
     pub async fn open(
         config: crate::player::EngineConfig,
@@ -216,6 +229,7 @@ impl Bridge {
             any(target_os = "macos", target_os = "windows")
         ))]
         {
+            set_windows_output(config.audio_device.as_deref());
             native::open(config, output_volume)
         }
         #[cfg(not(any(
@@ -337,6 +351,10 @@ impl Bridge {
     }
     pub fn routed(&self) -> bool {
         self.state.routed.load(Ordering::Acquire)
+    }
+    /// Whether what is heard passes through the equalizer on Windows.
+    pub fn processing(&self) -> bool {
+        self.state.processing.load(Ordering::Acquire)
     }
     /// A confirmed Mac route can raise the source without exposing dry audio.
     /// Windows observes only; Linux already locks source gain in PipeWire.

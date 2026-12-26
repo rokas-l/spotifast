@@ -421,6 +421,22 @@ pub struct Processor {
     /// One chain per channel; a band at flat is left out of the chain.
     chains: Vec<Vec<Biquad>>,
     gain: f64,
+    /// Custom build: how many frames a change of settings blends over, 0 to
+    /// change at once. Dragging a band rebuilds the filters many times a
+    /// second, and each rebuild would otherwise click.
+    blend: u32,
+    /// The filters being blended away, and the frames they have left.
+    leaving: Option<Leaving>,
+    /// Nothing has been heard through these filters yet.
+    fresh: bool,
+}
+
+/// The filters in use before a change of settings.
+struct Leaving {
+    chains: Vec<Vec<Biquad>>,
+    gain: f64,
+    shaping: bool,
+    left: u32,
 }
 
 impl Processor {
@@ -436,9 +452,22 @@ impl Processor {
             applied: EqSettings::default(),
             chains: vec![Vec::new(); NUM_CHANNELS as usize],
             gain: 1.0,
+            blend: 0,
+            leaving: None,
+            fresh: true,
         };
         processor.rebuild();
         processor
+    }
+
+    /// Blends every later change of settings in over 30 ms.
+    pub fn blending(mut self) -> Self {
+        self.blend = (self.sample_rate * 0.03) as u32;
+        self
+    }
+
+    fn shaping(&self) -> bool {
+        self.applied.on && !(self.chains[0].is_empty() && self.gain == 1.0)
     }
 
     fn rebuild(&mut self) {
@@ -450,6 +479,7 @@ impl Processor {
 
     /// Discards the previous signal without changing the filter settings.
     pub fn reset(&mut self) {
+        self.leaving = None;
         for filter in self.chains.iter_mut().flatten() {
             filter.x1 = 0.0;
             filter.x2 = 0.0;
@@ -467,12 +497,26 @@ impl Processor {
     /// Takes up the shared settings. Locks and may allocate, so a realtime
     /// thread leaves this to another one: see `prepared`.
     fn sync(&mut self) {
+        // One change at a time: the next starts once this one is through, and
+        // takes whatever the sliders say by then.
+        if self.leaving.is_some() {
+            return;
+        }
         let wanted = self
             .shared
             .lock()
             .map(|settings| settings.clamped())
             .unwrap_or(self.applied);
         if wanted != self.applied {
+            let shaping = self.shaping();
+            if self.blend > 0 && !self.fresh {
+                self.leaving = Some(Leaving {
+                    chains: std::mem::take(&mut self.chains),
+                    gain: self.gain,
+                    shaping,
+                    left: self.blend,
+                });
+            }
             self.applied = wanted;
             self.rebuild();
         }
@@ -489,14 +533,33 @@ impl Processor {
 
     /// `process` with the settings as they stand. No lock, no allocation.
     pub fn apply(&mut self, samples: &mut [f64]) {
-        let shaping = self.applied.on && !(self.chains[0].is_empty() && self.gain == 1.0);
+        self.fresh = false;
+        let shaping = self.shaping();
         let gains = self.applied.channel_gains();
         let placing = self.applied.mono || gains != [1.0, 1.0];
-        if !shaping && !placing {
+        if !shaping && !placing && self.leaving.is_none() {
             return;
         }
         let channels = self.chains.len();
         for frame in samples.chunks_exact_mut(channels) {
+            // What the filters on their way out make of this frame.
+            let mut before = [0.0f64; 2];
+            let mut share = 0.0;
+            if let Some(old) = &mut self.leaving {
+                share = f64::from(old.left) / f64::from(self.blend.max(1));
+                for ((sample, chain), out) in
+                    frame.iter().zip(old.chains.iter_mut()).zip(before.iter_mut())
+                {
+                    *out = *sample;
+                    if old.shaping {
+                        *out *= old.gain;
+                        for filter in chain.iter_mut() {
+                            *out = filter.run(*out);
+                        }
+                    }
+                }
+                old.left -= 1;
+            }
             if shaping {
                 for (sample, chain) in frame.iter_mut().zip(self.chains.iter_mut()) {
                     let mut y = *sample * self.gain;
@@ -504,6 +567,14 @@ impl Processor {
                         y = filter.run(y);
                     }
                     *sample = y;
+                }
+            }
+            if share > 0.0 {
+                for (sample, old) in frame.iter_mut().zip(before) {
+                    *sample += (old - *sample) * share;
+                }
+                if self.leaving.as_ref().is_some_and(|old| old.left == 0) {
+                    self.leaving = None;
                 }
             }
             if self.applied.mono && frame.len() == 2 {
@@ -560,6 +631,33 @@ mod tests {
         let after = rms(&far[4096..]);
         let gain_db = 20.0 * (after / before).log10();
         assert!(gain_db.abs() < 1.0, "60 Hz moved {gain_db:.1} dB");
+    }
+
+    /// Dragging a band must not click: no step between two samples may be
+    /// much bigger than the loudest version of the tone makes on its own.
+    #[test]
+    fn a_change_while_playing_blends_in_and_arrives() {
+        let shared = shared();
+        let mut processor = Processor::new(shared.clone()).blending();
+        shared.lock().unwrap().on = true;
+        let source = tone(100.0, 44_100);
+        let mut out = Vec::new();
+        for (n, block) in source.chunks(882).enumerate() {
+            // A drag up to +12 dB, a new value every 10 ms, then held.
+            shared.lock().unwrap().bands_db[0] = (n as f32).min(12.0);
+            shared.lock().unwrap().preamp_db = (n as f32 / 2.0).min(6.0);
+            let mut block = block.to_vec();
+            processor.process(&mut block);
+            out.extend(block);
+        }
+        let steepest = |samples: &[f64]| {
+            let left: Vec<f64> = samples.iter().step_by(2).copied().collect();
+            left.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f64::max)
+        };
+        let settled = &out[out.len() - 17_640..];
+        assert!(steepest(&out) <= steepest(settled) * 1.1, "a click while dragging");
+        let gain = 20.0 * (rms(settled) / rms(&source)).log10();
+        assert!(gain > 9.0, "the last value never arrived: {gain:.1} dB");
     }
 
     #[test]

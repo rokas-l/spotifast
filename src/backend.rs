@@ -1118,6 +1118,8 @@ pub enum Event {
     Accent {
         url: String,
         palette: Result<Vec<[u8; 3]>, String>,
+        /// The whole-app theme colours, read with the palette.
+        theme: Option<crate::art_theme::ArtTheme>,
     },
     Error(String),
     /// GitHub answered an update check, or the request failed.
@@ -5248,8 +5250,15 @@ impl Worker {
             // A read that could not finish is a failure to retry, not a
             // cover without a colour; bytes that do not decode are dropped
             // first, so the retry downloads the cover again.
-            let palette = art.palette(&url).await;
-            let _ = events.send(Event::Accent { url, palette });
+            let (palette, theme) = match art.palette(&url).await {
+                Ok((palette, theme)) => (Ok(palette), Some(theme)),
+                Err(error) => (Err(error), None),
+            };
+            let _ = events.send(Event::Accent {
+                url,
+                palette,
+                theme,
+            });
             waker.wake();
         });
     }

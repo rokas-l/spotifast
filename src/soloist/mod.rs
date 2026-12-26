@@ -15,7 +15,7 @@ use crate::{
     paths::AppDirs,
 };
 use anyhow::{Context, Result, bail, ensure};
-pub use audio::OutputVolume;
+pub use audio::{OutputVolume, set_windows_output};
 pub use protocol::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -154,6 +154,8 @@ impl Status {
 pub enum Update {
     Status(Status),
     Audio(bool),
+    /// Windows: Soloist's sound now passes through the equalizer, or not.
+    Processing(bool),
     OutputVolume,
     Changed {
         queue: bool,
@@ -731,6 +733,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
         }));
         let mut audio_tick = tokio::time::interval(Duration::from_millis(250));
         let mut audio_routed = false;
+        let mut audio_processing = false;
         let mut repairs = audio::Repairs::default();
         let mut rebuilt_at: Option<Instant> = None;
         let mut source_volume = volume::SourceVolume::default();
@@ -781,6 +784,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
                         reconnected |= protocol::send_reconnecting(&mut socket, port, json!({"command":"get_state"})).await?;
                     }
                     if bridge.routed() != audio_routed { audio_routed = bridge.routed(); notify(Update::Audio(audio_routed)); }
+                    if bridge.processing() != audio_processing { audio_processing = bridge.processing(); notify(Update::Processing(audio_processing)); }
                 }
                 exit = child.wait() => {
                     let exit = exit?;
@@ -931,6 +935,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
     exit_guard::watch(None);
     drop(bridge);
     notify(Update::Audio(false));
+    notify(Update::Processing(false));
     notify(Update::Stream(None));
     result
 }

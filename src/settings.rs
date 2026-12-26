@@ -318,6 +318,22 @@ pub struct Settings {
     pub home: HomeSettings,
     /// Tint the interface with the colour of the playing album's art.
     pub accent_from_art: bool,
+    /// Custom build: colour the whole interface from the playing cover.
+    pub art_theme: bool,
+    /// Custom build: how colourful the album-art theme is, 0.0 (grey) to
+    /// 2.0; 1.0 is the default look.
+    pub art_vibrance: f32,
+    /// Custom build: what is drawn behind the whole window.
+    pub backdrop: crate::backdrop::Backdrop,
+    /// Custom build: where the cover gradient backdrop comes from.
+    pub gradient_from: crate::backdrop::GradientFrom,
+    /// Custom build: frames a second for the live backgrounds while Spotifast
+    /// is in front; half that behind other windows.
+    pub backdrop_fps: u32,
+    /// Custom build: how much detail the live backgrounds draw.
+    pub backdrop_quality: crate::backdrop::Quality,
+    /// Custom build: how much darker the background is drawn, 0 to 80 percent.
+    pub backdrop_dim: u32,
     /// A spectrum or waveform of the playing song behind the player bar.
     pub player_bar_vis: PlayerBarVis,
     /// Allow clicks on the player bar background to cycle visualizer modes.
@@ -524,6 +540,13 @@ impl Default for Settings {
             theme_pair: crate::theme::ThemePair::default(),
             home: HomeSettings::default(),
             accent_from_art: true,
+            art_theme: true,
+            art_vibrance: 1.0,
+            backdrop: crate::backdrop::Backdrop::Plain,
+            gradient_from: crate::backdrop::GradientFrom::TopRight,
+            backdrop_fps: 30,
+            backdrop_quality: crate::backdrop::Quality::Medium,
+            backdrop_dim: 0,
             player_bar_vis: PlayerBarVis::Off,
             player_bar_vis_click: true,
             visualizer_fps: crate::milkdrop::DEFAULT_FPS,

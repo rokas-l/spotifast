@@ -91,6 +91,8 @@ const OPTIMISTIC_HOLD: Duration = Duration::from_millis(2500);
 /// How long a cover whose colour could not be read waits to be asked again,
 /// doubling after each failure, and how many times it is read in all.
 const ACCENT_RETRY: Duration = Duration::from_secs(5);
+/// How long the album-art theme takes to blend into a new song's colours.
+const ART_FADE_SECONDS: f64 = 0.45;
 const ACCENT_READS: u32 = 3;
 
 /// A cover whose colour could not be read: how often it failed, and when to
@@ -559,6 +561,8 @@ pub struct App {
     pub local_playback: LocalPlayback,
     pub soloist_status: crate::soloist::Status,
     pub soloist_audio: bool,
+    /// Windows: Soloist's sound passes through the equalizer.
+    pub soloist_processing: bool,
     pub soloist_streams: Vec<crate::soloist::quality::Stream>,
     pub soloist_prefs_changed: Option<Instant>,
     pub soloist_onboarding: crate::settings::SoloistOnboarding,
@@ -603,6 +607,8 @@ pub struct App {
     winamp_level_reassert: u8,
     /// The page on screen and how far down it was, for the next window.
     pub page_scroll: Option<(String, f32)>,
+    /// Custom build: the part of Settings that is open.
+    pub settings_tab: crate::ui::settings::Tab,
     /// What a new window takes up from `page_scroll` on its first frame.
     pub restore_scroll: Option<(String, f32)>,
     pub devices: Vec<Device>,
@@ -733,6 +739,14 @@ pub struct App {
     pub accents: HashMap<String, Color32>,
     /// Each cover's colours, as read from the art, by the same URL.
     art_palettes: HashMap<String, Vec<[u8; 3]>>,
+    /// Each cover's whole-app theme colours (custom build). Unlike the
+    /// accents, kept across palette changes: the palette is made from them.
+    art_themes: HashMap<String, crate::art_theme::ArtTheme>,
+    /// The last cover's theme, held while the next one is read so the
+    /// colours never fall back to plain grey between songs.
+    last_art_theme: Option<crate::art_theme::ArtTheme>,
+    /// The album-art colours blending in: from, to, and when it began.
+    art_fade: Option<(Palette, Palette, f64)>,
     accent_pending: HashSet<String>,
     /// Covers that gave no colour, so nothing reads them again.
     accent_missing: HashSet<String>,
@@ -1390,6 +1404,7 @@ impl App {
             local_playback: LocalPlayback::Unavailable,
             soloist_status: crate::soloist::Status::Off,
             soloist_audio: false,
+            soloist_processing: false,
             soloist_streams: Vec::new(),
             soloist_prefs_changed: None,
             soloist_onboarding,
@@ -1416,6 +1431,7 @@ impl App {
             last_session_save: Instant::now(),
             winamp_level_reassert: 0,
             page_scroll: None,
+            settings_tab: Default::default(),
             restore_scroll: None,
             devices: Vec::new(),
             receivers: Vec::new(),
@@ -1505,6 +1521,9 @@ impl App {
             saved_writes: HashMap::new(),
             accents: HashMap::new(),
             art_palettes: HashMap::new(),
+            art_themes: HashMap::new(),
+            last_art_theme: None,
+            art_fade: None,
             accent_pending: HashSet::new(),
             accent_missing: HashSet::new(),
             accent_failed: HashMap::new(),
@@ -2153,7 +2172,8 @@ impl App {
 
     /// The built-in sink or an audible processing route from our Soloist child.
     pub fn audio_processing_available(&self) -> bool {
-        !self.settings.soloist_enabled || (self.soloist_audio && !cfg!(target_os = "windows"))
+        !self.settings.soloist_enabled
+            || (self.soloist_audio && (!cfg!(target_os = "windows") || self.soloist_processing))
     }
 
     /// Windows process capture can observe audio without processing its output.
@@ -2822,6 +2842,28 @@ impl App {
         self.accents.get(&url).copied()
     }
 
+    /// The playing cover's address, the small rendition first: the one the
+    /// accents are keyed by.
+    pub fn now_playing_art_url(&self) -> Option<String> {
+        let now = self.now_playing()?;
+        now.art_small.or(now.art_url)
+    }
+
+    /// `url`'s whole-app theme colours, asking for them if they are not read
+    /// yet (custom build). Reads share the accent's request, so a cover is
+    /// still decoded once.
+    pub fn art_theme_for(&mut self, url: &str) -> Option<crate::art_theme::ArtTheme> {
+        if let Some(art) = self.art_themes.get(url) {
+            return Some(*art);
+        }
+        // The accent may be known from before the theme was turned on, or
+        // kept across a palette change; read the cover again for its theme.
+        self.accents.remove(url);
+        self.accent_missing.remove(url);
+        self.tint_for(Some(url));
+        None
+    }
+
     /// The playing art's colours, the accent first, for the visualizer.
     pub fn now_playing_palette(&self) -> Option<&[[u8; 3]]> {
         if !self.settings.accent_from_art {
@@ -3182,8 +3224,18 @@ impl App {
                     self.handle_remote_volume(&device_id, volume);
                 }
                 Event::Api(response) => self.handle_api(*response),
-                Event::Accent { url, palette } => {
+                Event::Accent {
+                    url,
+                    palette,
+                    theme,
+                } => {
                     self.accent_pending.remove(&url);
+                    if let Some(theme) = theme {
+                        if self.art_themes.len() > 2000 {
+                            self.art_themes.clear();
+                        }
+                        self.art_themes.insert(url.clone(), theme);
+                    }
                     match palette {
                         Ok(palette) => {
                             self.accent_failed.remove(&url);
@@ -3486,6 +3538,7 @@ impl App {
                 }
             }
             Update::Audio(available) => self.soloist_audio = available && self.settings.soloist_enabled && matches!(self.soloist_status, Status::Ready { .. }),
+            Update::Processing(on) => self.soloist_processing = on,
             Update::OutputVolume => self.session_dirty = true,
             Update::Changed { queue } => {
                 if self.soloist_device_id.is_some() {
@@ -5966,13 +6019,47 @@ impl App {
             }
         }
         let dark = ctx.theme() == egui::Theme::Dark;
-        let palette = self.custom_palette(dark).unwrap_or_else(|| {
+        let mut palette = self.custom_palette(dark).unwrap_or_else(|| {
             if dark {
                 Palette::dark()
             } else {
                 Palette::light()
             }
         });
+        // Custom build: the whole palette from the playing cover. Between
+        // songs the colours blend over a moment instead of the screenshot
+        // reveal below, which would be heavy once a song.
+        if self.settings.art_theme {
+            let art = self
+                .now_playing_art_url()
+                .and_then(|url| self.art_theme_for(&url))
+                .or(self.last_art_theme);
+            if let Some(art) = art {
+                self.last_art_theme = Some(art);
+                palette = crate::art_theme::palette(&palette, &art, self.settings.art_vibrance);
+            }
+            if self.applied_dark == Some(dark) {
+                let now = ctx.input(|input| input.time);
+                if self.art_fade.is_none_or(|(_, to, _)| to != palette) {
+                    self.art_fade = Some((self.palette, palette, now));
+                }
+                let (from, to, start) = self.art_fade.expect("set above");
+                let t = ((now - start) / ART_FADE_SECONDS) as f32;
+                let shown = if t >= 1.0 || self.motion.reduced() {
+                    to
+                } else {
+                    ctx.request_repaint();
+                    crate::art_theme::lerp(&from, &to, t)
+                };
+                if self.palette != shown {
+                    self.palette = shown;
+                    theme::apply(ctx, &self.palette);
+                }
+                return;
+            }
+        } else {
+            self.art_fade = None;
+        }
         if self.applied_dark != Some(dark) || self.palette != palette {
             // The first colours need no reveal, and the mini player's window
             // is drawn by its skin.
@@ -6353,6 +6440,8 @@ impl App {
             },
         };
         if let Some(controls) = &mut self.media_controls {
+            #[cfg(all(windows, not(test), not(feature = "demo")))]
+            crate::discord_presence::update(&state, &self.dirs.config);
             controls.update(state);
         }
         let playing = self.now_playing().is_some_and(|now| now.playing);
@@ -14139,6 +14228,7 @@ impl App {
                 self.slow_banner = false;
                 self.dialog = None;
                 self.open(Page::Settings);
+                self.settings_tab = crate::ui::settings::Tab::Account;
                 // A saved search could be hiding the Client ID field the
                 // flow is about to focus, so drop it before landing.
                 crate::ui::settings::clear_search(ctx);
@@ -14344,6 +14434,7 @@ impl App {
                 self.mark_settings_dirty();
             }
             Action::SetTheme(choice) => {
+                self.settings.art_theme = false;
                 self.settings.theme = choice;
                 self.settings.custom_theme = None;
                 self.settings.custom_theme_cache = None;
@@ -14359,6 +14450,7 @@ impl App {
             }
             Action::SetCustomTheme(filename) => {
                 if let Some(theme) = self.custom_themes.find(&filename) {
+                    self.settings.art_theme = false;
                     self.settings.custom_theme_cache = Some(theme.clone());
                     self.settings.custom_theme = Some(filename);
                     self.mark_settings_dirty();
@@ -14374,6 +14466,7 @@ impl App {
                 if listed.is_none_or(|theme| theme.is_some())
                     && self.settings.theme_pair.set(base, listed.flatten())
                 {
+                    self.settings.art_theme = false;
                     self.mark_settings_dirty();
                     self.apply_theme(ctx);
                 }
@@ -14408,6 +14501,7 @@ impl App {
             Action::SetAudioDevice(device) => {
                 if self.settings.audio_device != device {
                     self.settings.audio_device = device;
+                    crate::soloist::set_windows_output(self.settings.audio_device.as_deref());
                     self.mark_settings_dirty();
                     // The output is chosen when local playback starts, so
                     // it restarts on the new one, keeping its place.
@@ -15453,6 +15547,15 @@ impl App {
         let shown =
             !self.window_hidden && !ctx.input(|input| input.viewport().minimized.unwrap_or(false));
         let focused = ctx.input(|input| input.viewport().focused.unwrap_or(true));
+        // Custom build: a game or another window covering the whole of
+        // Spotifast hides it as surely as minimizing does, so it draws
+        // nothing and polls slowly; a look each second notices it coming
+        // back into view even without a click.
+        let covered = shown && !focused && crate::backdrop::covered(ctx);
+        if covered {
+            ctx.request_repaint_after(Duration::from_secs(1));
+        }
+        let shown = shown && !covered;
         let budget = crate::power::budget(conditions, shown, focused);
         if budget != self.budget {
             log::debug!("budget: {budget:?}");
@@ -26173,6 +26276,7 @@ mod tests {
         app.handle_backend_events(vec![Event::Accent {
             url: url.into(),
             palette: Ok(vec![[200, 40, 40], [40, 40, 200]]),
+            theme: None,
         }]);
         assert_eq!(
             app.tint_for(Some(url)),
@@ -26195,6 +26299,7 @@ mod tests {
         app.handle_backend_events(vec![Event::Accent {
             url: url.into(),
             palette: Ok(Vec::new()),
+            theme: None,
         }]);
         assert_eq!(app.tint_for(Some(url)), None);
         assert!(!app.accent_pending.contains(url), "later frames do not");
@@ -26215,6 +26320,7 @@ mod tests {
                 app.handle_backend_events(vec![Event::Accent {
                     url: url.into(),
                     palette: Err("the cover's bytes do not decode".into()),
+                    theme: None,
                 }]);
                 app.tint_for(Some(url));
                 assert!(!app.accent_pending.contains(url), "not at once");
@@ -27316,8 +27422,24 @@ mod tests {
     }
 
     #[test]
+    fn music_only_can_be_opened_and_closed_without_changing_the_theme() {
+        let mut app = test_app("music-only");
+        let ctx = egui::Context::default();
+        let settings = app.settings.clone();
+        for expected in [true, false] {
+            crate::ui::music_only::toggle(&ctx);
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                assert_eq!(crate::ui::music_only::show(&mut app, ui), expected);
+            });
+            output.textures_delta.clear();
+        }
+        assert_eq!(app.settings, settings);
+    }
+
+    #[test]
     fn custom_theme_changes_egui_base_and_colors_together_and_builtin_choices_remain_available() {
         let mut app = test_app("custom-theme");
+        app.settings.art_theme = true;
         let ctx = egui::Context::default();
         app.settings.theme = ThemeChoice::System;
         let mut palette = Palette::light();
@@ -27330,6 +27452,7 @@ mod tests {
             false,
         );
         app.apply(Action::SetCustomTheme("local.json".into()), &ctx);
+        assert!(!app.settings.art_theme);
         assert_eq!(app.palette, palette);
         assert_eq!(
             app.settings.theme,
@@ -27352,7 +27475,9 @@ mod tests {
             "unrelated settings must keep the custom base"
         );
         for choice in ThemeChoice::ALL {
+            app.settings.art_theme = true;
             app.apply(Action::SetTheme(choice), &ctx);
+            assert!(!app.settings.art_theme);
             assert_eq!(app.settings.theme, choice);
             assert!(app.settings.custom_theme.is_none());
             assert!(app.settings.custom_theme_cache.is_none());

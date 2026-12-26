@@ -3,6 +3,8 @@
 pub mod account_cache;
 pub mod api;
 pub mod app;
+#[cfg(windows)]
+mod discord_presence;
 #[cfg(target_os = "linux")]
 pub mod appearance;
 pub mod auth;
@@ -21,6 +23,8 @@ pub mod http;
 #[cfg(target_os = "linux")]
 pub mod hyprland;
 pub mod i18n;
+pub mod art_theme;
+pub mod backdrop;
 pub mod images;
 pub mod liked;
 pub mod limiter;

@@ -615,7 +615,10 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
                         }
                     },
                 );
-                if app.local_ready && !hide_builtin {
+                // Windows plays Soloist's equalized sound itself, on this output.
+                if (app.local_ready && !hide_builtin)
+                    || (cfg!(target_os = "windows") && app.soloist_audio)
+                {
                     output_picker(app, ui);
                 }
             });

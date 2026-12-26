@@ -13,6 +13,7 @@ pub mod library;
 mod line;
 pub mod login;
 mod lyrics;
+pub(crate) mod music_only;
 pub mod new_releases;
 pub mod player_bar;
 mod prerelease;
@@ -92,6 +93,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ),
         );
     }
+    if music_only::show(app, ui) {
+        caption_buttons(ui, &app.palette, app.locale);
+        fastframe_titlebar::resize(ui);
+        return;
+    }
+    paint_backdrop(app, ui);
     player_bar::show(app, ui);
     if app.lyrics_fullscreen.is_some() {
         lyrics::fullscreen(app, ui);
@@ -265,6 +272,39 @@ where
     }
 }
 
+/// The two-tone header wash of the album-art theme: the page's own cover on
+/// a cover's page, the playing song's cover elsewhere. `None` when the theme
+/// is off or the cover's colours are not read yet.
+fn page_art_wash(app: &mut App) -> Option<(Color32, Color32)> {
+    if !app.settings.art_theme {
+        return None;
+    }
+    let url = page_image(app).or_else(|| app.now_playing_art_url())?;
+    let art = app.art_theme_for(&url)?;
+    crate::art_theme::wash(&art, app.palette.dark, app.settings.art_vibrance)
+}
+
+/// The cover of the page on show, if it is a cover's page.
+fn page_image(app: &App) -> Option<String> {
+    match app.page() {
+        Page::Playlist(id) => app
+            .playlist_pages
+            .get(id)
+            .and_then(|page| page.playlist.get())
+            .or_else(|| app.known_playlist(id))
+            .and_then(|playlist| pick_image(&playlist.images, 64))
+            .map(str::to_string),
+        Page::Album(id) => app
+            .album_pages
+            .get(id)
+            .and_then(|page| page.album.get())
+            .or_else(|| app.known_album(id))
+            .and_then(|album| pick_image(&album.images, 64))
+            .map(str::to_string),
+        _ => None,
+    }
+}
+
 fn page_tint(app: &mut App) -> Option<Color32> {
     let page = app.page().clone();
     let image = match &page {
@@ -317,8 +357,12 @@ fn page_tint(app: &mut App) -> Option<Color32> {
 fn central(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let tint = page_tint(app);
+    let backdrop = backdrop_on(app);
+    let art_wash = page_art_wash(app).filter(|_| !backdrop);
+    let tint = tint.filter(|_| !backdrop);
+    let fill = if backdrop { Color32::TRANSPARENT } else { palette.window };
     egui::CentralPanel::default()
-        .frame(Frame::new().fill(palette.window))
+        .frame(Frame::new().fill(fill))
         .show(ui, |ui| {
             let rect = ui.max_rect();
             let page = app.page().clone();
@@ -338,7 +382,25 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                 if app.album_pages.get(id).is_some_and(|page| page.prerelease.is_some()));
             // Countdown pages own their hero gradient. The generic artwork wash
             // otherwise leaves an unrelated color band behind the search bar.
-            if !countdown && let Some((top, bottom)) = header_wash(&palette, overview, tint) {
+            if !countdown && let Some((left, right)) = art_wash {
+                let strength = if overview { 0.55 } else { 0.85 };
+                paint_two_tone_wash(
+                    ui,
+                    header_rect(rect, scrolled),
+                    blend(palette.window, left, strength),
+                    blend(palette.window, right, strength),
+                    palette.window,
+                );
+            } else if !countdown
+                && let Some((top, bottom)) = if app.settings.backdrop.animated() {
+                    ui.ctx()
+                        .data(|data| data.get_temp::<Option<Color32>>(Id::new(BACKDROP_HEADER)))
+                        .flatten()
+                        .map(|top| (top, Color32::TRANSPARENT))
+                } else {
+                    header_wash(&palette, overview, tint)
+                }
+            {
                 widgets::paint_vertical_gradient(ui, header_rect(rect, scrolled), top, bottom);
             }
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
@@ -581,6 +643,27 @@ fn header_wash(
         return Some((blend(palette.window, art, strength), palette.window));
     }
     (palette.tint.a() > 0).then_some((palette.tint, Color32::TRANSPARENT))
+}
+
+/// A wash whose top runs from `left` to `right` and fades down into `bottom`.
+/// Drawn as two quads so the fade eases out instead of ending in a hard line
+/// two thirds down.
+fn paint_two_tone_wash(ui: &egui::Ui, rect: Rect, left: Color32, right: Color32, bottom: Color32) {
+    let mid_y = rect.top() + rect.height() * 0.45;
+    let left_mid = left.lerp_to_gamma(bottom, 0.6);
+    let right_mid = right.lerp_to_gamma(bottom, 0.6);
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(rect.left_top(), left);
+    mesh.colored_vertex(rect.right_top(), right);
+    mesh.colored_vertex(egui::pos2(rect.right(), mid_y), right_mid);
+    mesh.colored_vertex(egui::pos2(rect.left(), mid_y), left_mid);
+    mesh.colored_vertex(rect.right_bottom(), bottom);
+    mesh.colored_vertex(rect.left_bottom(), bottom);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    mesh.add_triangle(3, 2, 4);
+    mesh.add_triangle(3, 4, 5);
+    ui.painter().add(egui::Shape::mesh(mesh));
 }
 
 /// Where the header's wash is painted: the top of the panel, moved up by
@@ -923,4 +1006,98 @@ mod tests {
             assert_eq!((top.color.r(), top.color.g(), top.color.b()), (0, 0, 0));
         }
     }
+}
+
+/// Custom build: where the live backdrop leaves its header tint for the page.
+const BACKDROP_HEADER: &str = "backdrop-header-tint";
+
+/// Custom build: the window's backdrop is on, so panels are see-through.
+pub(crate) fn backdrop_on(app: &App) -> bool {
+    app.settings.backdrop != crate::backdrop::Backdrop::Plain
+}
+
+/// Custom build: what the backgrounds are coloured with: the theme, and the
+/// playing cover's two main colours, easing from one song to the next.
+pub(crate) fn backdrop_colours(app: &mut App, ctx: &egui::Context) -> crate::backdrop::Colours {
+    let palette = app.palette;
+    let theme = app.now_playing_art_url().and_then(|url| app.art_theme_for(&url));
+    let edges = theme.map(|theme| theme.edges.map(|[r, g, b]| Color32::from_rgb(r, g, b)));
+    let art = theme
+        .and_then(|art| crate::art_theme::wash(&art, palette.dark, app.settings.art_vibrance.max(0.6)));
+    let (main, second) = art.unwrap_or((
+        blend(palette.window, palette.accent, 0.45),
+        blend(palette.window, palette.accent, 0.25),
+    ));
+    let ease = |name: &'static str, colour: Color32| {
+        let [r, g, b, _] = colour.to_srgba_unmultiplied();
+        let channel = |axis: &'static str, value: u8| {
+            ctx.animate_value_with_time(
+                Id::new(("backdrop-colour", name, axis)),
+                f32::from(value),
+                crate::motion::seconds(ctx, 0.45),
+            )
+            .round() as u8
+        };
+        Color32::from_rgb(channel("r", r), channel("g", g), channel("b", b))
+    };
+    crate::backdrop::Colours {
+        window: palette.window,
+        text: palette.text,
+        accent: palette.accent,
+        main: ease("main", main),
+        second: ease("second", second),
+        edges,
+    }
+}
+
+/// Custom build: paints the chosen backdrop behind the whole window, in
+/// the playing cover's colours, fading between songs as the theme does.
+fn paint_backdrop(app: &mut App, ui: &egui::Ui) {
+    if !backdrop_on(app) {
+        crate::backdrop::release(ui.ctx());
+        return;
+    }
+    let ctx = ui.ctx().clone();
+    let colours = backdrop_colours(app, &ctx);
+    let header = crate::backdrop::header_tint(app.settings.backdrop, colours);
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(Id::new(BACKDROP_HEADER), header));
+    crate::backdrop::paint(
+        ui,
+        ui.max_rect(),
+        app.settings.backdrop,
+        app.settings.gradient_from,
+        colours,
+        app.settings.backdrop_fps,
+        app.settings.backdrop_quality,
+        app.settings.backdrop_dim,
+    );
+    if app.settings.backdrop == crate::backdrop::Backdrop::AlbumCover {
+        paint_backdrop_cover(app, ui);
+    }
+}
+
+/// Custom build: the playing cover in the middle of the window, over its
+/// own edge colours, softened a little so the page stays readable on it.
+fn paint_backdrop_cover(app: &App, ui: &egui::Ui) {
+    let window = ui.max_rect();
+    let rect = crate::backdrop::cover_rect(window);
+    let url = app.now_playing().and_then(|now| now.art_url.or(now.art_small));
+    ui.painter().add(egui::Shadow {
+        offset: [0, 18],
+        blur: 60,
+        spread: 6,
+        color: Color32::from_black_alpha(150),
+    }.as_shape(rect, CornerRadius::same(10)));
+    widgets::paint_cover(
+        ui,
+        &app.palette,
+        url.as_deref(),
+        rect,
+        10.0,
+        Icon::Music,
+        Some(app.backend.art()),
+    );
+    ui.painter()
+        .rect_filled(window, CornerRadius::ZERO, Color32::from_black_alpha(70));
 }
