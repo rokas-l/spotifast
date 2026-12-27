@@ -919,7 +919,12 @@ fn whole_gradient(ctx: &egui::Context, rect: Rect, from: GradientFrom, colours: 
     let lift = |colour: Color32, chosen: bool| {
         // Brighter, but for a light theme paler, and never past reading.
         let white = if chosen { 0.16 } else { 0.03 };
-        readable(mix(channels(colour), [255.0; 3], if dark { white } else { white * 2.0 }), text)
+        let mut colour = mix(channels(colour), [255.0; 3], if dark { white } else { white * 2.0 });
+        // A nearly black cover still lights its corners.
+        while dark && luminance(colour) < 0.045 {
+            colour = mix(colour, [255.0; 3], 0.03);
+        }
+        readable(colour, text)
     };
     let corners = [
         (rect.left_top(), colours.main, matches!(from, TopLeft | Top)),
@@ -928,8 +933,7 @@ fn whole_gradient(ctx: &egui::Context, rect: Rect, from: GradientFrom, colours: 
         (rect.left_bottom(), colours.second, matches!(from, BottomLeft | Bottom)),
     ]
     .map(|(at, colour, chosen)| (at, lift(colour, chosen), if chosen { 0.60 } else { 0.42 }));
-    let middle = mix(channels(colours.window), readable(channels(colours.main), text), 0.46);
-    shaded(ctx, rect, |at| {
+    let light = |at: Pos2, middle: [f32; 3]| {
         // Every corner's light where it falls, none of it ending anywhere.
         let lights = corners.map(|(corner, colour, reach)| {
             let far = ((at - corner) / rect.size()).length() / reach;
@@ -943,7 +947,27 @@ fn whole_gradient(ctx: &egui::Context, rect: Rect, from: GradientFrom, colours: 
             }
         }
         mix(middle, lit, all.min(1.0))
-    })
+    };
+    let mut middle = mix(channels(colours.window), readable(channels(colours.main), text), 0.46);
+    if dark {
+        // Nor is the middle of a dark cover black.
+        for _ in 0..40 {
+            if luminance(light(rect.center(), middle)) >= 0.015 {
+                break;
+            }
+            middle = mix(middle, [255.0; 3], 0.01);
+        }
+        // One of the cover's colours can be far lighter than the other. The
+        // middle stays under the dimmest corner, whichever that is.
+        let dimmest = corners.iter().map(|(_, colour, _)| luminance(*colour)).fold(f32::MAX, f32::min);
+        for _ in 0..40 {
+            if luminance(light(rect.center(), middle)) * 1.6 <= dimmest {
+                break;
+            }
+            middle = mix(middle, [0.0; 3], 0.05);
+        }
+    }
+    shaded(ctx, rect, |at| light(at, middle))
 }
 
 fn gradient(ctx: &egui::Context, rect: Rect, from: GradientFrom, colours: Colours) -> Mesh {
@@ -1245,7 +1269,7 @@ mod tests {
                         let middle = near(rect.center());
                         assert!(middle > 0.012, "{main:06x} {middle}");
                         for corner in [rect.left_top(), rect.right_top(), rect.left_bottom(), rect.right_bottom()] {
-                            assert!(near(corner) > middle * 1.35, "{main:06x} {from:?} {} {middle}", near(corner));
+                            assert!(near(corner) > middle * 1.4, "{main:06x} {from:?} {} {middle}", near(corner));
                         }
                     }
                 }
