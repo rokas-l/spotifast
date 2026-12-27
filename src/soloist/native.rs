@@ -433,6 +433,45 @@ mod tests {
             }
         }
     }
+    /// A tone at every slider comes out of the Windows path as loud as its
+    /// slider says: nothing on the way adds treble of its own.
+    #[test]
+    fn a_rerouted_output_plays_what_the_sliders_say() {
+        let bands_db = [7.0, 6.92, 2.2, 0.33, 0.39, 2.61, 3.36, 3.71, 3.88, 3.95];
+        for rate in [44_100, 48_000] {
+            for (hz, slider) in crate::eq::BANDS.into_iter().zip(bands_db) {
+                let eq = crate::eq::shared();
+                {
+                    let mut settings = eq.lock().unwrap();
+                    settings.on = true;
+                    settings.bands_db = bands_db;
+                }
+                let mut audio = Audio::new(eq, crate::vis::AudioTap::new(), false);
+                audio.captured_after_volume = true;
+                audio.rerouted(true);
+                let tone: Vec<f32> = (0..rate)
+                    .flat_map(|frame| {
+                        let turn = f64::from(hz) * f64::from(frame) / f64::from(rate);
+                        [(0.05 * (std::f64::consts::TAU * turn).sin()) as f32; 2]
+                    })
+                    .collect();
+                let mut played = tone.clone();
+                for block in played.chunks_mut(960) {
+                    audio.process(block, rate, 50);
+                }
+                // The second half, long after the filters have settled.
+                let level = |samples: &[f32]| {
+                    let half = &samples[samples.len() / 2..];
+                    half.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>()
+                };
+                let gain = 10.0 * (level(&played) / level(&tone)).log10();
+                assert!(
+                    (gain - f64::from(slider)).abs() < 0.1,
+                    "{hz} Hz at {rate}: {gain:.2} dB for a slider at {slider}"
+                );
+            }
+        }
+    }
     #[test]
     fn soloist_volume_curve_matches_its_output() {
         for (volume, db) in [
