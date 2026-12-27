@@ -7,6 +7,7 @@ use crate::app::{App, NowPlaying};
 use crate::i18n::gettext;
 use crate::model::{Action, DragTrack, Page};
 use crate::player::RepeatMode;
+use crate::backdrop::Tip;
 use crate::theme::{self, Icon};
 use crate::util;
 
@@ -126,7 +127,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 }
 
 /// Draws the chosen spectrum or waveform of the song playing on this
-/// computer across `rect`, in colours drawn from the cover. It reads the
+/// computer across `rect`, in the background's colours. It reads the
 /// same post-equalizer, pre-volume sound as the mini player's visualizer,
 /// so the volume never moves it. Returns whether it is still moving.
 fn visualizer(app: &mut App, ui: &egui::Ui, rect: Rect, now: Option<&NowPlaying>) -> bool {
@@ -135,7 +136,10 @@ fn visualizer(app: &mut App, ui: &egui::Ui, rect: Rect, now: Option<&NowPlaying>
     let mode = app.settings.player_bar_vis;
     let sounding = app.visualizer_sounding(now);
     let dark = ui.visuals().dark_mode;
-    let colours = vis_colours(app.now_playing_palette(), app.palette.accent, dark);
+    if mode != PlayerBarVis::Off && app.settings.backdrop.from_cover() {
+        app.read_playing_palette();
+    }
+    let look = vis_look(app, dark);
     // Over a light bar the same colour paints more strongly, or white
     // would wash it out.
     let strength = if dark { 1.0 } else { LIGHT_STRENGTH };
@@ -157,7 +161,7 @@ fn visualizer(app: &mut App, ui: &egui::Ui, rect: Rect, now: Option<&NowPlaying>
                 .player_bar_analyser
                 .step(&samples, std::time::Instant::now());
             let peaks = app.player_bar_analyser.peaks();
-            spectrum(&painter, rect, &levels, &peaks, &colours, strength);
+            spectrum(&painter, rect, &levels, &peaks, &look, strength);
             sounding || !app.player_bar_analyser.settled()
         }
         PlayerBarVis::Waveform => {
@@ -174,7 +178,7 @@ fn visualizer(app: &mut App, ui: &egui::Ui, rect: Rect, now: Option<&NowPlaying>
                 &painter,
                 rect,
                 &vis::scope_line(&samples, count),
-                &colours,
+                &look,
                 strength,
             );
             true
@@ -182,8 +186,42 @@ fn visualizer(app: &mut App, ui: &egui::Ui, rect: Rect, now: Option<&NowPlaying>
     }
 }
 
-/// The visualizer's colours, swept across from the bass to the treble. With
-/// colour from album art they are the cover's own: its hues in the cover's
+/// What the visualizer looks like: its colours from the bass to the treble,
+/// and the shape and glow the background gives it.
+pub(crate) struct VisLook {
+    pub(crate) colours: Vec<Color32>,
+    tip: Tip,
+    width: f32,
+    glow: f32,
+}
+
+/// The look that goes with the background: a scene's own, the playing
+/// cover's where the background is made from it, and the theme's without a
+/// background. Asked every frame, so a change shows on the next one.
+pub(crate) fn vis_look(app: &App, dark: bool) -> VisLook {
+    let backdrop = app.settings.backdrop;
+    if let Some(bars) = backdrop.bars() {
+        let colours = bars.colours.iter();
+        return VisLook {
+            colours: colours
+                .map(|&[r, g, b]| within_brightness(Color32::from_rgb(r, g, b), dark))
+                .collect(),
+            tip: bars.tip,
+            width: bars.width,
+            glow: bars.glow,
+        };
+    }
+    let art = if backdrop.from_cover() { app.playing_palette() } else { None };
+    VisLook {
+        colours: vis_colours(art, app.palette.accent, dark),
+        tip: Tip::Flat,
+        width: 1.0,
+        glow: 1.0,
+    }
+}
+
+/// Colours for the visualizer from a cover or, without one, from the theme,
+/// swept across from the bass to the treble. A cover's are its own: its hues in the cover's
 /// order, then its grey, drawn as a plain grey even when it is a near-black
 /// with a cast, so the bass and its pulse carry a hue whenever the cover has
 /// one. Otherwise they are the theme's accent for the bass, and the same
@@ -192,7 +230,7 @@ fn visualizer(app: &mut App, ui: &egui::Ui, rect: Rect, now: Option<&NowPlaying>
 /// brightness, so the words the bars pass behind always stand out: no lighter
 /// than [`DARK_CEILING`] under the dark theme's white text, no darker than
 /// [`LIGHT_FLOOR`] under the light theme's dark text.
-pub(super) fn vis_colours(art: Option<&[[u8; 3]]>, accent: Color32, dark: bool) -> Vec<Color32> {
+fn vis_colours(art: Option<&[[u8; 3]]>, accent: Color32, dark: bool) -> Vec<Color32> {
     use crate::images::has_hue;
     use egui::ecolor::Hsva;
     let keep = |mut colour: Hsva, vivid: bool| {
@@ -274,6 +312,27 @@ fn shaded(mesh: &mut egui::Mesh, rect: Rect, top: Color32, bottom: Color32) {
     mesh.add_triangle(base, base + 2, base + 3);
 }
 
+/// The end of a bar, standing on `foot`, its top edge: a half circle or a
+/// point, in one colour.
+fn tipped(mesh: &mut egui::Mesh, tip: Tip, foot: Rect, height: f32, colour: Color32) {
+    let sides = match tip {
+        Tip::Flat => return,
+        Tip::Point => 2,
+        Tip::Round => 6,
+    };
+    let base = mesh.vertices.len() as u32;
+    let middle = pos2(foot.center().x, foot.top());
+    mesh.colored_vertex(middle, colour);
+    for side in 0..=sides {
+        let turn = std::f32::consts::PI * side as f32 / sides as f32;
+        let (sin, cos) = turn.sin_cos();
+        mesh.colored_vertex(middle - vec2(cos * foot.width() / 2.0, sin * height), colour);
+    }
+    for side in 1..=sides {
+        mesh.add_triangle(base, base + side, base + side + 1);
+    }
+}
+
 /// Bars rising from the foot of the player bar, swept across the
 /// visualizer's colours from the bass to the treble, with a soft glow, a
 /// peak cap hanging above each, and the whole foot of the bar breathing with
@@ -283,11 +342,13 @@ pub(super) fn spectrum(
     rect: Rect,
     levels: &[f32],
     peaks: &[f32],
-    colours: &[Color32],
+    look: &VisLook,
     strength: f32,
 ) {
+    let colours = &look.colours[..];
     let bands = levels.len() as f32;
-    let width = (rect.width() - SPECTRUM_GAP * (bands - 1.0)) / bands;
+    let room = (rect.width() - SPECTRUM_GAP * (bands - 1.0)) / bands;
+    let width = room * look.width;
     // A full band reaches the top, with room above for its cap.
     let reach = rect.height() - PEAK_GAP - PEAK_HEIGHT - 1.0;
     let mut mesh = egui::Mesh::default();
@@ -304,28 +365,31 @@ pub(super) fn spectrum(
     );
 
     for (index, (level, peak)) in levels.iter().zip(peaks).enumerate() {
-        let left = rect.left() + index as f32 * (width + SPECTRUM_GAP);
+        let left = rect.left() + index as f32 * (room + SPECTRUM_GAP) + (room - width) / 2.0;
         let colour = swept(colours, index as f32 / (bands - 1.0));
         let height = level * reach;
         if height >= 1.0 {
+            // A round or pointed end is part of the bar's height.
+            let end = match look.tip {
+                Tip::Flat => 0.0,
+                Tip::Round => (width / 2.0).min(height),
+                Tip::Point => (width * 1.2).min(height),
+            };
             let bar = Rect::from_min_max(
-                pos2(left, rect.bottom() - height),
+                pos2(left, rect.bottom() - height + end),
                 pos2(left + width, rect.bottom()),
             );
             // The glow: the bar again, wider and fainter.
             shaded(
                 &mut mesh,
                 bar.expand2(vec2(SPECTRUM_GAP, 3.0)),
-                colour.gamma_multiply(GLOW_ALPHA * strength * 0.3),
-                colour.gamma_multiply(GLOW_ALPHA * strength),
+                colour.gamma_multiply(GLOW_ALPHA * look.glow * strength * 0.3),
+                colour.gamma_multiply(GLOW_ALPHA * look.glow * strength),
             );
             let (foot, top) = (SPECTRUM_ALPHA.0 * strength, SPECTRUM_ALPHA.1 * strength);
-            shaded(
-                &mut mesh,
-                bar,
-                colour.gamma_multiply(foot + (top - foot) * level),
-                colour.gamma_multiply(foot),
-            );
+            let top = colour.gamma_multiply(foot + (top - foot) * level);
+            shaded(&mut mesh, bar, top, colour.gamma_multiply(foot));
+            tipped(&mut mesh, look.tip, bar, end, top);
         }
         let cap = peak * reach;
         if cap >= 2.0 {
@@ -348,9 +412,10 @@ pub(super) fn waveform(
     painter: &egui::Painter,
     rect: Rect,
     trace: &[f32],
-    colours: &[Color32],
+    look: &VisLook,
     strength: f32,
 ) {
+    let colours = &look.colours[..];
     if trace.len() < 2 {
         return;
     }
@@ -390,8 +455,10 @@ pub(super) fn waveform(
         }
     };
     stroke(-0.6, 1.0, WAVE_ECHO_ALPHA);
-    for (width, alpha) in WAVE_LAYERS {
-        stroke(1.0, width, alpha);
+    for (layer, (width, alpha)) in WAVE_LAYERS.into_iter().enumerate() {
+        // All but the last, the line itself, are its glow.
+        let glow = if layer + 1 < WAVE_LAYERS.len() { look.glow } else { 1.0 };
+        stroke(1.0, width, alpha * glow);
     }
 }
 
@@ -1460,6 +1527,34 @@ mod player_bar_tint_tests {
 
         let accent = Color32::from_rgb(30, 215, 96);
         assert_eq!(vis_colours(None, accent, true).len(), 2);
+    }
+
+    /// Every scene has bars of its own, in its colours and dim enough for the
+    /// words over them; the rest take the cover's or the theme's.
+    #[test]
+    fn every_scene_gives_the_visualizer_its_own_look() {
+        use crate::backdrop::Backdrop;
+        let mut seen: Vec<&[[u8; 3]]> = Vec::new();
+        for backdrop in Backdrop::ALL {
+            let Some(bars) = backdrop.bars() else {
+                assert!(
+                    backdrop == Backdrop::Plain || backdrop.from_cover(),
+                    "{backdrop:?} has no colours"
+                );
+                continue;
+            };
+            assert!(backdrop.is_picture(), "{backdrop:?}");
+            assert!(bars.colours.len() > 1 && !seen.contains(&bars.colours), "{backdrop:?}");
+            assert!((0.3..=1.0).contains(&bars.width) && (0.5..=2.0).contains(&bars.glow));
+            seen.push(bars.colours);
+        }
+        let all = |backdrop: Backdrop, holds: fn(&[u8; 3]) -> bool| {
+            assert!(backdrop.bars().unwrap().colours[..2].iter().all(holds), "{backdrop:?}");
+        };
+        all(Backdrop::Aurora, |[r, g, b]| g > b && b > r);
+        all(Backdrop::Sakura, |[r, g, b]| r > b && b > g);
+        all(Backdrop::OceanSunset, |[r, g, b]| r > g && g > b);
+        all(Backdrop::RainyCity, |[r, g, b]| b > g && g > r && b - r < 60);
     }
 
     /// A window too narrow for them loses the buttons, not the volume.

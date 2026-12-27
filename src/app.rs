@@ -3431,16 +3431,25 @@ impl App {
     pub(crate) fn remember_art(&mut self, url: &str, art: crate::art_theme::ArtTheme, main: Color32) {
         self.art_themes.insert(url.to_owned(), art);
         self.accents.insert(url.to_owned(), main);
+        self.art_palettes
+            .insert(url.to_owned(), vec![[main.r(), main.g(), main.b()]]);
     }
 
-    /// The playing art's colours, the accent first, for the visualizer.
-    pub fn now_playing_palette(&self) -> Option<&[[u8; 3]]> {
-        if !self.settings.accent_from_art {
-            return None;
-        }
+    /// The playing art's colours, the accent first, for the visualizer over a
+    /// background made from the cover.
+    pub fn playing_palette(&self) -> Option<&[[u8; 3]]> {
         let now = self.now_playing()?;
         let url = now.art_small.or(now.art_url)?;
         self.art_palettes.get(&url).map(Vec::as_slice)
+    }
+
+    /// Has those colours read, once for each cover, if nothing else did.
+    pub fn read_playing_palette(&mut self) {
+        if self.playing_palette().is_none()
+            && let Some(now) = self.now_playing()
+        {
+            self.tint_for(now.art_small.or(now.art_url).as_deref());
+        }
     }
 
     pub fn tint_for(&mut self, url: Option<&str>) -> Option<Color32> {

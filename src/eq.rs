@@ -229,27 +229,21 @@ pub struct Preset {
     pub bands_db: [f32; 10],
 }
 
-/// Winamp's presets, in its order.
-/// How many of `PRESETS` are Winamp's own, in its order; what follows
-/// are scenario presets of this app's, shown behind a separator.
-pub const WINAMP_PRESET_COUNT: usize = 18;
+/// How many of `PRESETS` come first and are the classic Winamp ones, which push
+/// hardest; the everyday ones follow, shown apart from them.
+pub const WINAMP_PRESET_COUNT: usize = 14;
 
+/// One preset for each purpose and genre: first Flat and the classic Winamp
+/// ones nothing else covers, then those for a purpose, then the genres. Most of
+/// the last two are ten-band fits to Spotify's six gains at 44.1 and 48 kHz.
 pub const PRESETS: &[Preset] = &[
     Preset {
         name: "Flat",
         bands_db: [0.0; 10],
     },
     Preset {
-        name: "Classical",
-        bands_db: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -7.2, -7.2, -7.2, -9.6],
-    },
-    Preset {
         name: "Club",
         bands_db: [0.0, 0.0, 8.0, 5.6, 5.6, 5.6, 3.2, 0.0, 0.0, 0.0],
-    },
-    Preset {
-        name: "Dance",
-        bands_db: [9.6, 7.2, 2.4, 0.0, 0.0, -5.6, -7.2, -7.2, 0.0, 0.0],
     },
     Preset {
         name: "Full Bass",
@@ -264,7 +258,7 @@ pub const PRESETS: &[Preset] = &[
         bands_db: [-9.6, -9.6, -9.6, -4.0, 2.4, 11.2, 12.0, 12.0, 12.0, 12.0],
     },
     Preset {
-        name: "Laptop Speakers / Headphones",
+        name: "Laptop Speakers",
         bands_db: [4.8, 11.2, 5.6, -3.2, -2.4, 1.6, 4.8, 9.6, 12.0, 12.0],
     },
     Preset {
@@ -280,16 +274,8 @@ pub const PRESETS: &[Preset] = &[
         bands_db: [7.2, 7.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 7.2, 7.2],
     },
     Preset {
-        name: "Pop",
-        bands_db: [-1.6, 4.8, 7.2, 8.0, 5.6, 0.0, -2.4, -2.4, -1.6, -1.6],
-    },
-    Preset {
         name: "Reggae",
         bands_db: [0.0, 0.0, 0.0, -5.6, 0.0, 6.4, 6.4, 0.0, 0.0, 0.0],
-    },
-    Preset {
-        name: "Rock",
-        bands_db: [8.0, 4.8, -5.6, -8.0, -3.2, 4.0, 8.8, 11.2, 11.2, 11.2],
     },
     Preset {
         name: "Ska",
@@ -309,134 +295,98 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "Bass Booster",
-        bands_db: [8.8, 7.2, 5.6, 3.2, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0],
+        bands_db: [4.25, 3.41, 1.96, 0.82, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
     },
     Preset {
         name: "Bass Reducer",
-        bands_db: [-8.8, -7.2, -5.6, -3.2, -0.8, 0.0, 0.0, 0.0, 0.0, 0.0],
+        bands_db: [-4.25, -3.41, -1.96, -0.82, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
     },
     Preset {
         name: "Treble Booster",
-        bands_db: [0.0, 0.0, 0.0, 0.0, 0.0, 0.8, 3.2, 5.6, 7.2, 8.8],
+        bands_db: [0.0, -0.01, -0.16, 0.4, 1.26, 3.21, 4.35, 5.1, 5.35, 5.46],
+    },
+    Preset {
+        name: "Treble Reducer",
+        bands_db: [0.0, 0.01, 0.16, -0.4, -1.26, -3.21, -4.35, -5.1, -5.35, -5.46],
     },
     Preset {
         name: "Vocal Booster",
-        bands_db: [-2.4, -4.8, -4.8, 1.6, 5.6, 5.6, 4.0, 1.6, 0.0, -2.4],
+        bands_db: [-3.0, -2.72, 3.95, 5.7, 3.75, 3.47, 1.77, -0.98, -1.36, -1.53],
     },
     Preset {
-        name: "Small Speakers",
-        bands_db: [-8.0, -6.4, -4.0, -1.6, 1.6, 3.2, 4.8, 5.6, 5.6, 5.6],
+        name: "Loudness",
+        bands_db: [4.0, -0.59, -2.59, -2.23, 0.0, -1.27, -0.51, 0.77, 0.94, 1.02],
     },
     Preset {
         name: "Spoken Word",
         bands_db: [-3.2, -0.8, 0.0, 0.8, 4.0, 5.6, 4.8, 2.4, 0.8, 0.0],
     },
     Preset {
-        name: "Loudness",
-        bands_db: [9.6, 6.4, 0.0, 0.0, -2.4, 0.0, -1.6, 0.0, 8.0, 1.6],
+        name: "Small Speakers",
+        bands_db: [-8.0, -6.4, -4.0, -1.6, 1.6, 3.2, 4.8, 5.6, 5.6, 5.6],
     },
     Preset {
         name: "Night Listening",
         bands_db: [-4.8, -3.2, -1.6, 0.8, 2.4, 3.2, 2.4, 0.8, -1.6, -3.2],
     },
-    // Ten-band fits to the six reference gains at 44.1 and 48 kHz.
     Preset {
-        name: "Spotify · Flat",
-        bands_db: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-    },
-    Preset {
-        name: "Spotify · Acoustic",
+        name: "Acoustic",
         bands_db: [4.9, 3.86, 2.9, 2.25, 1.75, 4.37, 3.86, 2.27, 2.15, 2.1],
     },
     Preset {
-        name: "Spotify · Bass booster",
-        bands_db: [4.25, 3.41, 1.96, 0.82, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-    },
-    Preset {
-        name: "Spotify · Bass reducer",
-        bands_db: [-4.25, -3.41, -1.96, -0.82, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-    },
-    Preset {
-        name: "Spotify · Classical",
+        name: "Classical",
         bands_db: [3.75, 2.75, -1.4, -2.57, -1.5, 0.22, 1.64, 3.28, 3.6, 3.74],
     },
     Preset {
-        name: "Spotify · Dance",
+        name: "Dance",
         bands_db: [6.55, 4.79, 2.46, 2.43, 3.65, 6.27, 4.32, 0.54, 0.11, -0.08],
     },
     Preset {
-        name: "Spotify · Deep",
+        name: "Deep",
         bands_db: [3.55, 1.66, 3.46, 3.59, 2.5, 1.57, 0.21, -1.72, -2.03, -2.16],
     },
     Preset {
-        name: "Spotify · Electronic",
+        name: "Electronic",
         bands_db: [3.8, 0.72, -2.93, -1.86, 2.25, 0.96, 2.45, 4.3, 4.63, 4.78],
     },
     Preset {
-        name: "Spotify · HipHop",
+        name: "Hip-Hop",
         bands_db: [4.25, 1.11, -1.01, -1.66, -1.0, 2.08, 2.64, 2.77, 2.9, 2.96],
     },
     Preset {
-        name: "Spotify · Jazz",
+        name: "Jazz",
         bands_db: [3.0, 1.21, -1.54, -2.32, -1.5, 0.21, 1.63, 3.28, 3.6, 3.74],
     },
     Preset {
-        name: "Spotify · Latin",
-        bands_db: [
-            3.0, -0.43, -1.74, -2.13, -1.5, -1.68, 0.59, 3.78, 4.29, 4.51,
-        ],
+        name: "Latin",
+        bands_db: [3.0, -0.43, -1.74, -2.13, -1.5, -1.68, 0.59, 3.78, 4.29, 4.51],
     },
     Preset {
-        name: "Spotify · Loudness",
-        bands_db: [
-            4.0, -0.59, -2.59, -2.23, 0.0, -1.27, -0.51, 0.77, 0.94, 1.02,
-        ],
-    },
-    Preset {
-        name: "Spotify · Lounge",
+        name: "Lounge",
         bands_db: [-1.5, -0.13, 4.73, 5.23, 2.5, -0.19, 0.19, 0.87, 0.96, 1.0],
     },
     Preset {
-        name: "Spotify · Piano",
+        name: "Piano",
         bands_db: [2.0, -0.06, 3.58, 3.7, 1.5, 4.44, 4.44, 3.45, 3.45, 3.45],
     },
     Preset {
-        name: "Spotify · Pop",
+        name: "Pop",
         bands_db: [-1.0, 0.34, 4.57, 5.61, 4.0, 2.15, 0.82, -1.08, -1.38, -1.51],
     },
     Preset {
-        name: "Spotify · RnB",
+        name: "R&B",
         bands_db: [6.92, 5.25, -2.01, -3.74, -1.5, 3.19, 3.73, 3.53, 3.65, 3.71],
     },
     Preset {
-        name: "Spotify · Rock",
+        name: "Rock",
         bands_db: [4.0, 2.78, -0.19, -1.32, -1.0, 0.84, 2.35, 4.0, 4.33, 4.48],
     },
-    Preset {
-        name: "Spotify · Small speakers",
-        bands_db: [4.25, 3.4, 1.96, 0.82, 0.0, -1.7, -2.84, -3.86, -4.11, -4.23],
-    },
-    Preset {
-        name: "Spotify · Spoken word",
-        bands_db: [-0.47, 0.24, 3.78, 5.19, 4.61, 5.79, 3.96, 0.52, 0.11, -0.07],
-    },
-    Preset {
-        name: "Spotify · Treble booster",
-        bands_db: [0.0, -0.01, -0.16, 0.4, 1.26, 3.21, 4.35, 5.1, 5.35, 5.46],
-    },
-    Preset {
-        name: "Spotify · Treble reducer",
-        bands_db: [
-            0.0, 0.01, 0.16, -0.4, -1.26, -3.21, -4.35, -5.1, -5.35, -5.46,
-        ],
-    },
-    Preset {
-        name: "Spotify · Vocal booster",
-        bands_db: [
-            -3.0, -2.72, 3.95, 5.7, 3.75, 3.47, 1.77, -0.98, -1.36, -1.53,
-        ],
-    },
 ];
+
+/// A preset by its name.
+pub fn preset(name: &str) -> Option<&'static Preset> {
+    PRESETS.iter().find(|preset| preset.name == name)
+}
 
 /// The settings as the window and the player's thread share them.
 pub type SharedEq = Arc<Mutex<EqSettings>>;
@@ -912,16 +862,11 @@ mod tests {
 
     #[test]
     fn spotify_presets_match_the_reference_bands() {
-        let presets: Vec<_> = PRESETS
-            .iter()
-            .filter(|p| p.name.starts_with("Spotify · "))
-            .collect();
-        assert_eq!(presets.len(), 22);
         for (name, target) in [
-            ("Spotify · Rock", [4.0, 3.0, -0.5, -1.0, 0.5, 4.5]),
-            ("Spotify · Acoustic", [4.9, 3.95, 2.15, 1.75, 3.5, 2.15]),
+            ("Rock", [4.0, 3.0, -0.5, -1.0, 0.5, 4.5]),
+            ("Acoustic", [4.9, 3.95, 2.15, 1.75, 3.5, 2.15]),
         ] {
-            let bands = PRESETS.iter().find(|p| p.name == name).unwrap().bands_db;
+            let bands = preset(name).unwrap().bands_db;
             for rate in [44100.0, 48000.0] {
                 let chain = chain_at_rate(&bands, rate);
                 for (hz, expected) in [60.0, 150.0, 400.0, 1000.0, 2400.0, 15000.0]
@@ -933,6 +878,22 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// One preset for each purpose, under one style of name: no name or sound
+    /// comes twice, and none names where it is from.
+    #[test]
+    fn no_preset_comes_twice() {
+        assert_eq!(PRESETS.len(), 36);
+        for (index, preset) in PRESETS.iter().enumerate() {
+            let first = preset.name.chars().next().unwrap();
+            assert!(first.is_uppercase() && !preset.name.contains('·'), "{}", preset.name);
+            for other in &PRESETS[index + 1..] {
+                assert!(!preset.name.eq_ignore_ascii_case(other.name), "{} twice", preset.name);
+                assert_ne!(preset.bands_db, other.bands_db, "{} is {}", preset.name, other.name);
+            }
+        }
+        assert_eq!(PRESETS[WINAMP_PRESET_COUNT].name, "Bass Booster");
     }
 
     #[test]

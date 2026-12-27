@@ -995,7 +995,7 @@ fn point_out(ui: &egui::Ui, card: Rect, from: GradientFrom, main: Color32) {
 fn visualizer_picker(app: &App, ui: &mut egui::Ui) -> Option<PlayerBarVis> {
     let locale = app.locale;
     let palette = app.palette;
-    let colours = super::player_bar::vis_colours(app.now_playing_palette(), palette.accent, palette.dark);
+    let look = super::player_bar::vis_look(app, palette.dark);
     let choices = [
         (PlayerBarVis::Off, gettext(locale, "Off"), "Just the player bar"),
         (PlayerBarVis::Spectrum, gettext(locale, "Spectrum"), "Bars from bass to treble"),
@@ -1011,7 +1011,7 @@ fn visualizer_picker(app: &App, ui: &mut egui::Ui) -> Option<PlayerBarVis> {
             for (mode, name, kind) in row {
                 let selected = app.settings.player_bar_vis == *mode;
                 if picture_card(ui, &palette, picture, name, kind, selected, |ui, card| {
-                    player_bar_preview(ui, card, &palette, *mode, &colours);
+                    player_bar_preview(ui, card, &palette, *mode, &look);
                 }) {
                     picked = Some(*mode);
                 }
@@ -1024,7 +1024,7 @@ fn visualizer_picker(app: &App, ui: &mut egui::Ui) -> Option<PlayerBarVis> {
 
 /// The player bar in miniature with a still of `mode` behind its controls,
 /// drawn by the bar's own visualizer.
-fn player_bar_preview(ui: &egui::Ui, card: Rect, palette: &Palette, mode: PlayerBarVis, colours: &[Color32]) {
+fn player_bar_preview(ui: &egui::Ui, card: Rect, palette: &Palette, mode: PlayerBarVis, look: &super::player_bar::VisLook) {
     if !ui.is_rect_visible(card) {
         return;
     }
@@ -1044,7 +1044,7 @@ fn player_bar_preview(ui: &egui::Ui, card: Rect, palette: &Palette, mode: Player
                 })
                 .collect();
             let peaks: Vec<f32> = levels.iter().map(|level| (level + 0.08).min(1.0)).collect();
-            super::player_bar::spectrum(&painter, card, &levels, &peaks, colours, strength);
+            super::player_bar::spectrum(&painter, card, &levels, &peaks, look, strength);
         }
         PlayerBarVis::Waveform => {
             let points = (card.width() / 2.5) as usize;
@@ -1055,7 +1055,7 @@ fn player_bar_preview(ui: &egui::Ui, card: Rect, palette: &Palette, mode: Player
                     ((x * 41.0).sin() * 0.7 + (x * 97.0).sin() * 0.3) * swell
                 })
                 .collect();
-            super::player_bar::waveform(&painter, card, &trace, colours, strength);
+            super::player_bar::waveform(&painter, card, &trace, look, strength);
         }
     }
     let (left, middle) = (card.left() + 12.0, card.center());

@@ -39,12 +39,15 @@ with this build here, not there.
   - The painted scenes are pictures in `assets/backdrops/`, with light movement
     drawn over them. `draw.ps1` there draws all twelve from code alone, with the
     shapes, light and water in `draw/`. The app itself does not need it.
+  - The player bar visualizer takes the background's colours, bar shape and
+    glow. Over Cover gradient, Album cover and Cursor light it takes the song's
+    colours, and with the background off the theme's.
 - **Music only** (F8): a quiet view with just the playing song. Dialogs, the
   device picker and messages show over it. Esc closes those first, then the
   view.
-- **22 Spotify-style EQ presets** in Settings → Equalizer.
-  The ten-band fits target the six Spotify reference frequencies. The response
-  between those frequencies may differ.
+- **36 EQ presets** in Settings → Equalizer, one for each purpose or genre. Most
+  are ten-band fits to Spotify's own presets at its six frequencies; between
+  those they may differ. Winamp's stronger ones are under **More presets**.
 - **An equalizer for Soloist on Windows.** Upstream offers none there. This
   build plays Soloist on a spare silent output, shapes that sound, and plays
   the result on the output you chose. It needs an output nobody hears, such as

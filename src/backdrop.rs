@@ -66,6 +66,25 @@ pub enum Backdrop {
     AboveClouds,
 }
 
+/// How the visualizer's bars end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tip {
+    Flat,
+    Round,
+    Point,
+}
+
+/// The player bar's visualizer over a background: its colours from the bass
+/// to the treble, how its bars end, how much of their room they fill, and how
+/// strongly they glow. The waveform takes the colours and the glow.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bars {
+    pub colours: &'static [[u8; 3]],
+    pub tip: Tip,
+    pub width: f32,
+    pub glow: f32,
+}
+
 impl Backdrop {
     pub const ALL: [Self; 17] = [
         Self::Plain,
@@ -110,6 +129,34 @@ impl Backdrop {
     /// Whether its colours come from the playing cover.
     pub fn from_cover(self) -> bool {
         matches!(self, Self::Gradient | Self::AlbumCover | Self::CursorLight | Self::Constellation)
+    }
+    /// How the player bar's visualizer looks over it, or none where that
+    /// takes the cover's or the theme's colours. Written down here rather than
+    /// read from the picture, so it costs nothing and changes at once.
+    pub fn bars(self) -> Option<&'static Bars> {
+        use Tip::{Flat, Point, Round};
+        macro_rules! bars {
+            ($tip:expr, $width:expr, $glow:expr, $($colour:expr),+) => {{
+                const BARS: Bars = Bars { colours: &[$($colour),+], tip: $tip, width: $width, glow: $glow };
+                Some(&BARS)
+            }};
+        }
+        match self {
+            Self::Plain | Self::Gradient | Self::AlbumCover | Self::CursorLight => None,
+            Self::StarryNight => bars!(Point, 0.7, 1.4, [70, 110, 235], [130, 150, 250], [205, 190, 235]),
+            Self::Constellation => bars!(Point, 0.45, 1.6, [90, 130, 240], [160, 190, 255], [220, 230, 255]),
+            Self::Aurora => bars!(Round, 1.0, 2.0, [30, 220, 130], [25, 205, 185], [95, 140, 235]),
+            Self::Sakura => bars!(Round, 0.8, 1.0, [240, 120, 165], [250, 165, 195], [205, 150, 215]),
+            Self::SakuraDusk => bars!(Round, 0.8, 1.2, [245, 105, 160], [205, 100, 205], [135, 105, 225]),
+            Self::PalmBeach => bars!(Round, 1.0, 1.0, [245, 165, 50], [250, 200, 100], [225, 130, 85]),
+            Self::OceanSunset => bars!(Round, 1.0, 1.3, [240, 95, 35], [250, 150, 45], [235, 110, 130]),
+            Self::Sky => bars!(Round, 1.0, 1.2, [245, 140, 95], [235, 125, 160], [120, 130, 220]),
+            Self::SnowyMountains => bars!(Point, 0.9, 0.7, [135, 165, 200], [185, 205, 225], [225, 235, 245]),
+            Self::MistyPines => bars!(Point, 0.9, 0.6, [95, 125, 100], [150, 160, 125], [215, 190, 130]),
+            Self::AboveClouds => bars!(Round, 1.0, 1.5, [75, 105, 195], [140, 165, 220], [210, 220, 240]),
+            Self::RainyCity => bars!(Flat, 0.4, 0.8, [95, 120, 150], [125, 145, 170], [155, 170, 195]),
+            Self::Fireflies => bars!(Round, 0.55, 2.0, [150, 190, 55], [215, 215, 80], [250, 190, 85]),
+        }
     }
     /// Whether it answers the mouse.
     pub fn interactive(self) -> bool {

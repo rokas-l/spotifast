@@ -1779,7 +1779,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
             "settings-equalizer" => {
                 app.winamp.demo_settings_filter = Some("Equalizer".into());
                 app.settings.eq_on = true;
-                app.settings.eq_bands_db = crate::eq::PRESETS[13].bands_db;
+                app.settings.eq_bands_db = crate::eq::preset("Rock").unwrap().bands_db;
             }
             // Settings filtered down to the skin cards.
             "settings-equalizer" | "settings-backgrounds" | "settings-playback" | "settings-appearance" => {
@@ -1936,7 +1936,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
             "eq" => {
                 app.settings.eq_open = true;
                 app.settings.eq_on = true;
-                app.settings.eq_bands_db = crate::eq::PRESETS[13].bands_db;
+                app.settings.eq_bands_db = crate::eq::preset("Rock").unwrap().bands_db;
             }
             "presets" => app.winamp.open_presets = true,
             // A headphone correction saved as a preset, and in use.
@@ -7463,6 +7463,108 @@ mod tests {
         let output = draw(&mut app);
         assert!(!waveform(&output), "a paused song is still");
         app.backend.shutdown();
+    }
+
+    /// The visualizer takes the background's look at once: a scene's own
+    /// colours, the cover's where the background is made from it, and the
+    /// theme's without one, whatever the album art settings say.
+    #[test]
+    fn the_visualizer_follows_the_background_at_once() {
+        use crate::backdrop::Backdrop;
+        let (ctx, mut app) = accessible_app("vis-background");
+        apply_flags(&mut app, None, Some("player-bar-spectrum"));
+        let now = app.now_playing().unwrap();
+        let url = now.art_small.or(now.art_url).unwrap();
+        let cover = image::DynamicImage::ImageRgb8(still::cover(&url));
+        app.remember_art(&url, crate::art_theme::extract(&cover), egui::Color32::from_rgb(200, 30, 40));
+        app.settings.art_theme = false;
+        for from_art in [true, false] {
+            app.settings.accent_from_art = from_art;
+            let mut first = |backdrop: Backdrop| {
+                app.settings.backdrop = backdrop;
+                app.apply(Action::SettingsChanged, &ctx);
+                crate::ui::player_bar::vis_look(&app, true).colours[0]
+            };
+            let theme = first(Backdrop::Plain);
+            assert!(theme.g() > theme.r() * 2, "the theme's green: {theme:?}");
+            for backdrop in [Backdrop::AlbumCover, Backdrop::Gradient, Backdrop::CursorLight] {
+                let cover = first(backdrop);
+                assert!(cover.r() > cover.g() * 2, "{backdrop:?} takes the cover's red: {cover:?}");
+            }
+            let pink = first(Backdrop::Sakura);
+            assert!(pink.r() > pink.b() && pink.b() > pink.g(), "{pink:?}");
+            let teal = first(Backdrop::Aurora);
+            assert!(teal.g() > teal.b() && teal.b() > teal.r(), "{teal:?}");
+            assert_eq!(first(Backdrop::Plain), theme, "off is the theme's again");
+        }
+        app.backend.shutdown();
+    }
+
+    /// Draws the player bar over every background into one picture, to look
+    /// at, and says what a frame costs with each.
+    #[test]
+    #[ignore = "writes a picture to look at"]
+    fn picture_of_the_visualizer_over_every_background() {
+        use crate::backdrop::Backdrop;
+        let out = std::path::PathBuf::from(std::env::var_os("SPOTIFAST_PICTURES").expect("SPOTIFAST_PICTURES"));
+        std::fs::create_dir_all(&out).unwrap();
+        const SIZE: [usize; 2] = [1100, 560];
+        const SHOWN: u32 = 170;
+        for (mode, name) in [("player-bar-spectrum", "bars"), ("player-bar-waveform", "wave")] {
+            let mut sheet = image::RgbaImage::new(2 * SIZE[0] as u32, 9 * SHOWN);
+            for (place, backdrop) in Backdrop::ALL.into_iter().enumerate() {
+                let (ctx, mut app) = accessible_app(&format!("vis-{name}-{place}"));
+                ctx.add_texture_loader(std::sync::Arc::new(still::Covers::default()));
+                apply_flags(&mut app, None, Some(mode));
+                let now = app.now_playing().unwrap();
+                for url in [now.art_small, now.art_url].into_iter().flatten() {
+                    let cover = image::DynamicImage::ImageRgb8(still::cover(&url));
+                    let art = crate::art_theme::extract(&cover);
+                    let main = crate::art_theme::hsl(art.main.hue, art.main.sat, art.main.light);
+                    app.remember_art(&url, art, main);
+                }
+                app.settings.theme = crate::settings::ThemeChoice::Dark;
+                app.apply(Action::SettingsChanged, &ctx);
+                app.settings.backdrop = backdrop;
+                app.apply(Action::SettingsChanged, &ctx);
+                let mut canvas = still::Canvas::default();
+                let (mut last, mut spent) = (None, Vec::new());
+                for frame in 0..40 {
+                    app.winamp.tap.push(&demo_sound(), 1.0);
+                    let began = std::time::Instant::now();
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(SIZE[0] as f32, SIZE[1] as f32),
+                            )),
+                            time: Some(1.0 + f64::from(frame) * 0.05),
+                            max_texture_side: Some(8192),
+                            ..Default::default()
+                        },
+                        |ui| app.frame_ui(ui),
+                    );
+                    spent.push(began.elapsed());
+                    canvas.upload(&mut output.textures_delta);
+                    last = Some((output.shapes, output.pixels_per_point));
+                    std::thread::sleep(std::time::Duration::from_millis(16));
+                }
+                spent.sort();
+                println!("{name} {backdrop:?}: {:?} a frame", spent[spent.len() / 2]);
+                let (shapes, scale) = last.unwrap();
+                let picture = canvas.draw(&ctx, shapes, scale, SIZE);
+                let place = place as u32;
+                let (left, top) = (place % 2 * SIZE[0] as u32, place / 2 * SHOWN);
+                for y in 0..SHOWN - 4 {
+                    for x in 0..SIZE[0] as u32 - 4 {
+                        let from = picture.get_pixel(x, SIZE[1] as u32 - SHOWN + 4 + y);
+                        sheet.put_pixel(left + x, top + y, image::Rgba([from[0], from[1], from[2], 255]));
+                    }
+                }
+                app.backend.shutdown();
+            }
+            sheet.save(out.join(format!("visualizer-{name}.png"))).unwrap();
+        }
     }
 
     /// A click on the player bar's empty space moves the visualizer to its
